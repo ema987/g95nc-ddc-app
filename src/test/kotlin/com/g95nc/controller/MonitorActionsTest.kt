@@ -167,4 +167,135 @@ class MonitorActionsTest {
             fake.calls
         )
     }
+
+    @Test
+    fun testApplyTarget_confirmingController_skipsFixedDelays() = runTest {
+        // Windows: setLayout/setSource only return once the monitor confirms, so no blind waits.
+        val fake = FakeMonitorController(statusToReturn = status(Layout.PBP_2_50_50, emptyMap()), confirmsWrites = true)
+        MonitorActions.applyTarget(
+            controller = fake,
+            currentStatus = status(Layout.OFF, emptyMap()),
+            targetLayout = Layout.PBP_2_50_50,
+            targetPaneSources = mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1, PaneChannel.PANE_2 to SourceCode.HDMI2)
+        )
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun testApplyTarget_confirmingController_skipsPanesAlreadyShowingTheTarget() = runTest {
+        // After switching from Off, the re-read status shows pane 1 already on HDMI2.
+        val afterSwitch = status(Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP))
+        val fake = FakeMonitorController(statusToReturn = afterSwitch, confirmsWrites = true)
+        MonitorActions.applyTarget(
+            controller = fake,
+            currentStatus = status(Layout.OFF, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2)),
+            targetLayout = Layout.PBP_2_50_50,
+            targetPaneSources = mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.HDMI1)
+        )
+        assertEquals(
+            listOf(
+                FakeMonitorController.Call.SetLayout(Layout.PBP_2_50_50),
+                FakeMonitorController.Call.SetSource(PaneChannel.PANE_2, SourceCode.HDMI1)
+            ),
+            fake.calls
+        )
+    }
+
+    @Test
+    fun testApplyTarget_confirmingController_keepsTheLayoutFailureReason() = runTest {
+        // The status re-read clears LastControllerError; the layout failure's reason must survive it.
+        val failing = object : MonitorController by FakeMonitorController(confirmsWrites = true) {
+            override suspend fun setLayout(layout: Layout): Boolean {
+                LastControllerError.record(RuntimeException("The monitor didn't switch to 50/50 - it reports: Off."))
+                return false
+            }
+            override suspend fun getStatus(): MonitorStatus? {
+                LastControllerError.clear()
+                return null
+            }
+        }
+        val ok = MonitorActions.applyTarget(
+            controller = failing,
+            currentStatus = status(Layout.OFF),
+            targetLayout = Layout.PBP_2_50_50,
+            targetPaneSources = mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1)
+        )
+        assertFalse(ok)
+        assertEquals("The monitor didn't switch to 50/50 - it reports: Off.", LastControllerError.message)
+    }
+
+    // Real hardware, PiP -> Large-1 / Small-2 (2026-11-30): E2 confirmed the switch while every
+    // other code failed for a while, and the DP pane stayed black.
+
+    @Test
+    fun testApplyTarget_confirmingController_waitsForTheMonitorBeforeWritingInputs() = runTest {
+        val afterSwitch = status(Layout.PBP_2_LARGE_LEFT, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP))
+        var reads = 0
+        val busyAtFirst = object : MonitorController by FakeMonitorController(confirmsWrites = true) {
+            val writes = mutableListOf<PaneChannel>()
+            override suspend fun getStatus(): MonitorStatus? = if (++reads < 3) null else afterSwitch
+            override suspend fun setSource(channel: PaneChannel, sourceCode: SourceCode): Boolean { writes += channel; return true }
+        }
+        val ok = MonitorActions.applyTarget(
+            controller = busyAtFirst,
+            currentStatus = status(Layout.PIP, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP)),
+            targetLayout = Layout.PBP_2_LARGE_LEFT,
+            targetPaneSources = mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.HDMI1)
+        )
+        assertTrue(ok)
+        assertEquals(3, reads)
+        assertEquals(listOf(PaneChannel.PANE_2), busyAtFirst.writes, "only the pane the fresh status shows is wrong")
+    }
+
+    @Test
+    fun testApplyTarget_confirmingController_leavesInputsAloneIfTheMonitorNeverAnswers() = runTest {
+        LastControllerError.clear()
+        val fake = FakeMonitorController(statusToReturn = null, confirmsWrites = true)
+        val ok = MonitorActions.applyTarget(
+            controller = fake,
+            currentStatus = status(Layout.PIP, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2)),
+            targetLayout = Layout.PBP_2_LARGE_LEFT,
+            targetPaneSources = mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1, PaneChannel.PANE_2 to SourceCode.DP)
+        )
+        assertFalse(ok)
+        assertEquals(listOf<FakeMonitorController.Call>(FakeMonitorController.Call.SetLayout(Layout.PBP_2_LARGE_LEFT)), fake.calls)
+        assertEquals(
+            "The layout changed, but the monitor stopped answering afterwards, so the inputs and audio weren't changed. Apply it again once the picture is back.",
+            LastControllerError.message
+        )
+    }
+
+    @Test
+    fun testApplyTarget_confirmingController_waitsForTheMonitorBeforeWritingAudioToo() = runTest {
+        // A preset with audio but no pane sources: E8 mustn't be written into a monitor still busy.
+        var reads = 0
+        val calls = mutableListOf<String>()
+        val busyAtFirst = object : MonitorController by FakeMonitorController(confirmsWrites = true) {
+            override suspend fun getStatus(): MonitorStatus? { calls += "status"; return if (++reads < 2) null else status(Layout.PBP_2_50_50) }
+            override suspend fun setAudioSource(audioCode: Int): Boolean { calls += "audio"; return true }
+        }
+        val ok = MonitorActions.applyTarget(
+            controller = busyAtFirst,
+            currentStatus = status(Layout.OFF),
+            targetLayout = Layout.PBP_2_50_50,
+            targetPaneSources = emptyMap(),
+            targetAudioSource = 1
+        )
+        assertTrue(ok)
+        assertEquals(listOf("status", "status", "audio"), calls)
+    }
+
+    @Test
+    fun testApplyTarget_confirmingController_leavesAudioAloneIfTheMonitorNeverAnswers() = runTest {
+        val fake = FakeMonitorController(statusToReturn = null, confirmsWrites = true)
+        val ok = MonitorActions.applyTarget(
+            controller = fake,
+            currentStatus = status(Layout.OFF),
+            targetLayout = Layout.PBP_2_50_50,
+            targetPaneSources = emptyMap(),
+            targetAudioSource = 1
+        )
+        assertFalse(ok)
+        assertEquals(listOf<FakeMonitorController.Call>(FakeMonitorController.Call.SetLayout(Layout.PBP_2_50_50)), fake.calls)
+    }
 }

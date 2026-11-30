@@ -216,7 +216,7 @@ class SettingsModalUiTest {
 
     @Test
     fun testDebugInfo_expandingShowsRawVcpValuesOnceRead() {
-        val controller = FakeMonitorController(rawVcpValues = mapOf("E2" to 0x39, "E8" to 0x01))
+        val controller = FakeMonitorController(rawVcpValues = mapOf("E2" to 0x3903, "E8" to 0x01))
         composeRule.setContent {
             AppTheme(themeMode = ThemeMode.DARK) {
                 SettingsModal(config = AppConfig(), onSave = {}, controller = controller, platform = Platform.LINUX)
@@ -228,8 +228,8 @@ class SettingsModalUiTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("debugRawVcpValues").assertIsDisplayed()
-        composeRule.onNodeWithText("E2 (Layout): 0x39").assertIsDisplayed()
-        composeRule.onNodeWithText("E8 (Audio source): 0x01").assertIsDisplayed()
+        composeRule.onNodeWithText("E2 (Layout): 0x3903  (on: Large-1 / Small-2)").assertIsDisplayed()
+        composeRule.onNodeWithText("E8 (Audio source): 0x0001").assertIsDisplayed()
         composeRule.onNodeWithText("ED (Unknown): read failed").assertIsDisplayed()
     }
 

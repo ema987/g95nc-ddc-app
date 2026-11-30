@@ -16,7 +16,8 @@ class FakeCommandRunner(private val handler: (List<String>) -> String) : Command
 class FakeMonitorController(
     private val statusToReturn: MonitorStatus? = null,
     private val rawVcpValues: Map<String, Int?> = emptyMap(),
-    private val shouldSucceed: Boolean = true
+    private val shouldSucceed: Boolean = true,
+    override val confirmsWrites: Boolean = false
 ) : MonitorController {
     sealed class Call {
         data class SetLayout(val layout: Layout) : Call()

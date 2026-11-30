@@ -284,8 +284,8 @@ class DashboardUiTest {
 
         composeRule.onNodeWithText("Streaming").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText(Layout.PBP_2_50_50.description).performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Left: HDMI 1").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithText("Right/Sub: DisplayPort").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("1: HDMI 1").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("2: DisplayPort").performScrollTo().assertIsDisplayed()
         composeRule.onAllNodesWithText("No presets yet - save your current layout above to create one.").assertCountEquals(0)
     }
 
@@ -445,7 +445,7 @@ class DashboardUiTest {
         )
         setDashboard(config = AppConfig(presets = listOf(preset)))
 
-        composeRule.onNodeWithText("Audio: Right/Sub").assertIsDisplayed()
+        composeRule.onNodeWithText("Audio: 2").assertIsDisplayed()
     }
 
     @Test

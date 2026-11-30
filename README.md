@@ -126,7 +126,7 @@ a new tag instead of step 2 - the installers get attached to it and your notes a
 Settings has a collapsed-by-default "Show Debug Info" section (not shown prominently, since it's
 meant for development/troubleshooting rather than everyday use) that reads and displays the raw
 values of every VCP code this app knows about, including the vendor codes the monitor answers but
-nobody has decoded yet (see [docs/PROTOCOL.md](docs/PROTOCOL.md)). It only
+nobody has decoded yet (see [docs/PROTOCOL.md](docs/PROTOCOL.md)), with a Copy button. It only
 reads - it never writes - so it's safe to use freely while diagnosing an issue.
 
 ## Design notes

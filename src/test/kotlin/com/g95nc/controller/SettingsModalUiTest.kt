@@ -4,6 +4,12 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.ClipboardManager
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -200,6 +206,84 @@ class SettingsModalUiTest {
         composeRule.onNodeWithText("Save Configuration").performClick()
 
         assertEquals(ThemeMode.DARK, saved?.themeMode)
+    }
+
+    @Test
+    fun testCloseToTray_isOnByDefaultAndUncheckingSavesIt() {
+        var saved: AppConfig? = null
+        composeRule.setContent {
+            AppTheme(themeMode = ThemeMode.DARK) {
+                SettingsModal(config = AppConfig(), onSave = { saved = it }, controller = FakeMonitorController(), platform = Platform.WINDOWS)
+            }
+        }
+
+        composeRule.onNodeWithText("Close to system tray").assertIsDisplayed()
+        composeRule.onNodeWithTag("closeToTrayCheckbox").assertIsOn().performClick()
+        composeRule.onNodeWithText("Save Configuration").performScrollTo().performClick()
+
+        assertEquals(false, saved?.closeToTray)
+    }
+
+    @Test
+    fun testCloseToTray_startsFromTheSavedValue() {
+        var saved: AppConfig? = null
+        composeRule.setContent {
+            AppTheme(themeMode = ThemeMode.DARK) {
+                SettingsModal(config = AppConfig(closeToTray = false), onSave = { saved = it }, controller = FakeMonitorController(), platform = Platform.WINDOWS)
+            }
+        }
+
+        composeRule.onNodeWithTag("closeToTrayCheckbox").assertIsOff().performClick()
+        composeRule.onNodeWithText("Save Configuration").performScrollTo().performClick()
+
+        assertEquals(true, saved?.closeToTray)
+    }
+
+    @Test
+    fun testCloseToTray_isCalledCloseToMenuBarOnMac() {
+        composeRule.setContent {
+            AppTheme(themeMode = ThemeMode.DARK) {
+                SettingsModal(config = AppConfig(), onSave = {}, controller = FakeMonitorController(), platform = Platform.MAC)
+            }
+        }
+
+        composeRule.onNodeWithText("Close to menu bar").assertIsDisplayed()
+    }
+
+    private class FakeClipboard : ClipboardManager {
+        var copied: AnnotatedString? = null
+        override fun getText(): AnnotatedString? = copied
+        override fun setText(annotatedString: AnnotatedString) { copied = annotatedString }
+    }
+
+    @Test
+    fun testDebugInfo_copyPutsEveryValueOnTheClipboard() {
+        val clipboard = FakeClipboard()
+        val controller = FakeMonitorController(rawVcpValues = mapOf("E2" to 0x3903, "E8" to 0x01))
+        composeRule.setContent {
+            CompositionLocalProvider(LocalClipboardManager provides clipboard) {
+                AppTheme(themeMode = ThemeMode.DARK) {
+                    SettingsModal(config = AppConfig(), onSave = {}, controller = controller, platform = Platform.LINUX)
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Show Debug Info").performClick()
+        composeRule.onNodeWithTag("readRawVcpButton").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("copyRawVcpButton").performScrollTo().performClick()
+
+        val lines = clipboard.copied?.text?.lines()
+        assertEquals(25, lines?.size, "the 4 known codes and the 21 undecoded ones")
+        assertEquals(
+            listOf(
+                "E2 (Layout): 0x3903  (on: Large-1 / Small-2)",
+                "E3 (Pane sources): read failed",
+                "E8 (Audio source): 0x0001",
+                "60 (Main input): read failed"
+            ),
+            lines?.take(4)
+        )
     }
 
     @Test

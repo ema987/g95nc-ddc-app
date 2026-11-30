@@ -31,7 +31,7 @@ interface Dxva2 : Library {
     fun DestroyPhysicalMonitor(hMonitor: Pointer): Boolean
 }
 
-/** EnumDisplayDevicesW, which JNA's User32 mapping doesn't include. Used to read each monitor's
+/** User32 functions JNA's User32 mapping doesn't include. EnumDisplayDevicesW reads each monitor's
  * hardware ID (e.g. "SAM747C", where SAM = Samsung) from the display device interface name. */
 interface User32Ext : StdCallLibrary {
     companion object {
@@ -54,6 +54,9 @@ interface User32Ext : StdCallLibrary {
     }
 
     fun EnumDisplayDevicesW(lpDevice: WString?, iDevNum: Int, lpDisplayDevice: DISPLAY_DEVICE, dwFlags: Int): Boolean
+
+    /** Lets another process bring its window to the front; only the foreground process may. */
+    fun AllowSetForegroundWindow(dwProcessId: Int): Boolean
 }
 
 // JNA + Windows-only: there is no automated test coverage for this controller (unlike

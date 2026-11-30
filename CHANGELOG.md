@@ -9,6 +9,57 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+### Added
+- [docs/PROTOCOL.md](docs/PROTOCOL.md): how the G95NC's DDC/CI control works, as measured -
+  state bits, what each command does in each state, how to get from any state to any layout,
+  timing, pane inputs, and what's still unknown.
+
+### Fixed
+- Turning PBP/PiP on from Off did nothing. While Off, the monitor treats a layout write as "remember
+  this layout" without turning on. The app now writes the layout, then `0x01` to turn on straight
+  into it (one mode switch).
+- Switching out of PiP to another layout silently did nothing: the monitor ignores layout writes in
+  PiP. On Windows the app now sends `0x02`, which switches PiP back to the last PBP layout, then the
+  chosen layout if it's a different one. On Linux/macOS (timing untested) it says to use the
+  monitor's menu instead.
+- Windows: a layout change could leave the app stuck loading. Writes Windows rejects while it
+  re-enumerates the displays are retried, a layout or turn-on the monitor missed is resent, the
+  app never turns on into the old layout if the new one wasn't taken, and every wait has a
+  real-time limit so slow reads can't stall it. If it can't read the monitor's current layout, it
+  says so instead of guessing a route.
+- Windows: after a layout change, the app waits for the monitor to answer a full status read
+  before setting any inputs or audio, and leaves them alone (with a message) if it never does. After
+  PiP -> Large-1 / Small-2 the monitor confirmed the layout while everything else, including its
+  own menu, stayed unresponsive for a while.
+- The layout readback (E2) was matched against a handful of whole values. It's actually bit
+  fields (on/off, layout number, PiP size/position), so most layouts showed as the wrong one or
+  as "Off", and after changing the PiP size or position every layout showed as "Off". Status, the
+  "Active" badge, Save Current as Preset and the safety revert now decode it properly, and Off shows
+  which layout the monitor will turn on into.
+- 3-way layouts showed no status at all (their pane-source readback was treated as garbage). They
+  now show the layout and pane 3's input; panes 1-2 show "Not reported" (not decodable yet).
+- Windows: the app could pick a monitor that isn't the G95NC (it fell back to the first monitor).
+  It now only uses a Samsung monitor that answers with a PBP status, preferring the connection
+  that answers most reliably when the G95NC is connected by two cables.
+
+### Changed
+- Layout list now matches the monitor's own menu, in its order and wording, grouped 2-way / 3-way
+  with each layout's pane widths and aspect ratios (e.g. 21:9 + 11:9) on hover: 50/50,
+  Large-1 / Small-2, Small-1 / Large-2, Equal split 1-2-3, Large-1 / Small-2-3,
+  Large-2 / Small-1-3, Large-3 / Small-1-2, PiP. Removed "large-left / small-right" (`0x02`,
+  which only leaves PiP) and "last split" (`0x01` isn't a layout); the
+  old "21:9 left pane" is Large-1 / Small-2. Existing presets keep working under the new names.
+- Panes are labelled 1-2-3 from left to right (Main / Sub in PiP), as on the monitor.
+- Windows: layout and pane-source changes now wait for the monitor to confirm them instead of fixed
+  4-second delays, so presets apply faster, and a switch that doesn't happen is reported ("The
+  monitor didn't switch to ..."). Linux/macOS timing is unchanged until it's tested on real hardware.
+- When the monitor can't be reached, the dashboard suggests recovering a black screen
+  (Win + Ctrl + Shift + B on Windows, or a monitor power-cycle).
+- Debug panel: shows the decoded E2 value and reads every vendor code a real G95NC answers.
+
 ## [1.1.1] - 2026-11-16
 
 ### Fixed

@@ -205,4 +205,21 @@ class BetterDisplayCliControllerTest {
 
         assertEquals(0x2a, controller.getRawVcp("ED"))
     }
+
+    @Test
+    fun testSetLayout_fromOff_writesTheLayoutThenTurnsOn() = runTest {
+        // Off, remembering Large-1 / Small-2: the layout write only changes what it remembers.
+        val runner = FakeCommandRunner { cmd ->
+            when {
+                cmd.contains("--identifiers") -> identifiersOutput
+                cmd.contains("get") && cmd.contains("--vcp=0xE2") -> "0x3902"
+                else -> ""
+            }
+        }
+        assertTrue(BetterDisplayCliController("betterdisplaycli", runner).setLayout(Layout.PBP_2_50_50))
+        assertEquals(
+            listOf("--value=0x03", "--value=0x01"),
+            runner.invocations.filter { it.contains("set") && it.contains("--vcp=0xE2") }.map { it.last() }
+        )
+    }
 }

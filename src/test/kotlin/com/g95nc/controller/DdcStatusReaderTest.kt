@@ -47,6 +47,28 @@ class DdcStatusReaderTest {
     }
 
     @Test
+    fun testSingleSourceMode_observed0x3902IsTreatedAsOff() = runTest {
+        // Real-hardware off reading (Windows, 2026-11-30): must take the single-source path and
+        // read the main input from 0x60, not decode E3 pane sources.
+        var e3Reads = 0
+        val status = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x3902
+                "E3" -> { e3Reads++; 0x0001 }
+                "60" -> 0x0F // DP
+                "E8" -> 0
+                else -> null
+            }
+        }
+
+        assertEquals(Layout.OFF, status?.layout)
+        assertEquals(mapOf(PaneChannel.PANE_1 to SourceCode.DP), status?.paneSources)
+        assertEquals(0x0F, status?.mainInputSource)
+        assertEquals(Layout.PBP_2_LARGE_LEFT, status?.rememberedLayout)
+        assertEquals(0, e3Reads)
+    }
+
+    @Test
     fun testPbp2Way_decodesLeftAndRightPanes() = runTest {
         val status = DdcStatusReader.readStatus(fastConfig) { vcp ->
             when (vcp) {
@@ -61,39 +83,6 @@ class DdcStatusReaderTest {
         assertEquals(SourceCode.HDMI1, status?.paneSources?.get(PaneChannel.PANE_1))
         assertEquals(SourceCode.HDMI2, status?.paneSources?.get(PaneChannel.PANE_2))
         assertEquals(0, status?.mainInputSource, "mainInputSource is not meaningful in PBP mode")
-    }
-
-    @Test
-    fun testPbp3Way_mapsRawE2CodesToLayout() = runTest {
-        val statusLeft = DdcStatusReader.readStatus(fastConfig) { vcp ->
-            when (vcp) {
-                "E2" -> 0x3909
-                "E3" -> 0x0002 // left=HDMI1, right=HDMI3
-                "E8" -> 0
-                else -> null
-            }
-        }
-        assertEquals(Layout.PBP_3_50_25_25, statusLeft?.layout)
-
-        val statusMiddle = DdcStatusReader.readStatus(fastConfig) { vcp ->
-            when (vcp) {
-                "E2" -> 0x390b
-                "E3" -> 0x0010 // left=HDMI1, right=DP
-                "E8" -> 0
-                else -> null
-            }
-        }
-        assertEquals(Layout.PBP_3_25_50_25, statusMiddle?.layout)
-
-        val statusPip = DdcStatusReader.readStatus(fastConfig) { vcp ->
-            when (vcp) {
-                "E2" -> 0x390f
-                "E3" -> 0x0100 // left=HDMI2, right=HDMI1
-                "E8" -> 0
-                else -> null
-            }
-        }
-        assertEquals(Layout.PIP, statusPip?.layout)
     }
 
     @Test
@@ -248,5 +237,82 @@ class DdcStatusReaderTest {
 
         assertEquals(Layout.OFF, status?.layout)
         assertEquals(emptyMap(), status?.paneSources)
+    }
+
+    // --- Decoding against readings from a real G95NC (firmware 1009.2, Windows, 2026-11-30) ---
+
+    @Test
+    fun testLayoutFromE2_everyMeasuredOnReading() {
+        val measured = mapOf(
+            0x3901 to Layout.PBP_2_50_50,
+            0x3903 to Layout.PBP_2_LARGE_LEFT,
+            0x3905 to Layout.PBP_2_LARGE_RIGHT,
+            0x3907 to Layout.PBP_3_EQUAL,
+            0x3909 to Layout.PBP_3_50_25_25,
+            0x390B to Layout.PBP_3_25_50_25,
+            0x390D to Layout.PBP_3_25_25_50,
+            0x390F to Layout.PIP
+        )
+        measured.forEach { (e2, layout) ->
+            assertEquals(layout, DdcStatusReader.layoutFromE2(e2), "0x${e2.toString(16)}")
+        }
+    }
+
+    @Test
+    fun testOffReadings_rememberTheLastLayout() {
+        val measured = mapOf(
+            0x3900 to Layout.PBP_2_50_50,
+            0x3902 to Layout.PBP_2_LARGE_LEFT,
+            0x3904 to Layout.PBP_2_LARGE_RIGHT,
+            0x3906 to Layout.PBP_3_EQUAL,
+            0x3908 to Layout.PBP_3_50_25_25,
+            0x390E to Layout.PIP
+        )
+        measured.forEach { (e2, remembered) ->
+            assertEquals(true, DdcStatusReader.isSingleSourceE2(e2), "0x${e2.toString(16)}")
+            assertEquals(Layout.OFF, DdcStatusReader.layoutFromE2(e2))
+            assertEquals(remembered, DdcStatusReader.rememberedLayoutFromE2(e2))
+        }
+    }
+
+    @Test
+    fun testPipSizePositionBits_areIgnoredInEveryLayout() {
+        // After setting PiP to top-right + large, these bits stayed set in every layout.
+        assertEquals(Layout.PIP, DdcStatusReader.layoutFromE2(0x394F))
+        assertEquals(Layout.PIP, DdcStatusReader.layoutFromE2(0x395F))
+        assertEquals(Layout.PBP_2_LARGE_LEFT, DdcStatusReader.layoutFromE2(0x3953))
+        assertEquals(Layout.PBP_3_EQUAL, DdcStatusReader.layoutFromE2(0x3957))
+        assertEquals(true, DdcStatusReader.isSingleSourceE2(0x395E))
+        assertEquals(Layout.PIP, DdcStatusReader.rememberedLayoutFromE2(0x395E))
+    }
+
+    @Test
+    fun testReadStatus_threeWay_reportsPane3FromTheLowByte() = runTest {
+        // Real reading with 1 = HDMI2, 2 = DP, 3 = HDMI3. Panes 1-2 aren't decodable yet.
+        val status = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x3907
+                "E3" -> 0x8602
+                "E8" -> 0
+                else -> null
+            }
+        }
+        assertEquals(Layout.PBP_3_EQUAL, status?.layout)
+        assertEquals(mapOf(PaneChannel.PANE_3 to SourceCode.HDMI3), status?.paneSources)
+    }
+
+
+    @Test
+    fun testPanesFromE3_threeWayWithAnUnknownPane3Code_isUnreadable() {
+        // 0x03 is no input code, so the read counts as garbage and readStatus retries.
+        assertNull(DdcStatusReader.panesFromE3(Layout.PBP_3_EQUAL, 0x8603))
+    }
+
+    @Test
+    fun testUnreportedPanes_areThreeWayPanes1And2Only() {
+        assertEquals(setOf(PaneChannel.PANE_1, PaneChannel.PANE_2), DdcStatusReader.unreportedPanes(Layout.PBP_3_25_50_25))
+        assertEquals(emptySet(), DdcStatusReader.unreportedPanes(Layout.PBP_2_LARGE_LEFT))
+        assertEquals(emptySet(), DdcStatusReader.unreportedPanes(Layout.PIP))
+        assertEquals(emptySet(), DdcStatusReader.unreportedPanes(Layout.OFF))
     }
 }

@@ -44,6 +44,11 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
 - Windows: the app could pick a monitor that isn't the G95NC (it fell back to the first monitor).
   It now only uses a Samsung monitor that answers with a PBP status, preferring the connection
   that answers most reliably when the G95NC is connected by two cables.
+- Windows: "G95NC not found" whenever PIP/PBP was off and the G95NC was connected by two cables.
+  Windows then lists both connections on one display, and the array the app passed to
+  `GetPhysicalMonitorsFromHMONITOR` wasn't one contiguous block of memory, which JNA rejects once
+  it holds two or more monitors. The not-found message also no longer asks whether DDC/CI is
+  enabled in the monitor's menu; the G95NC has no such setting.
 
 ### Changed
 - Layout list now matches the monitor's own menu, in its order and wording, grouped 2-way / 3-way

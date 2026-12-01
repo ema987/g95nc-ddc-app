@@ -110,6 +110,16 @@ class Win32Dxva2Controller : MonitorController {
             return best
         }
 
+        /**
+         * An array for GetPhysicalMonitorsFromHMONITOR. JNA only passes a structure array whose
+         * elements sit in one contiguous block of memory, which [Structure.toArray] allocates;
+         * separately created structures are rejected once there are 2 or more. That happens with
+         * PBP off, when Windows puts both of the G95NC's cables on the same display.
+         */
+        @Suppress("UNCHECKED_CAST")
+        internal fun physicalMonitorArray(count: Int): Array<Dxva2.PHYSICAL_MONITOR> =
+            Dxva2.PHYSICAL_MONITOR().toArray(count) as Array<Dxva2.PHYSICAL_MONITOR>
+
         /** A Samsung hardware ID, or none reported. The ID changes with the layout (SAM747C,
          * SAM73D4, ...), so only the manufacturer prefix is checked. */
         internal fun couldBeG95nc(hardwareId: String?): Boolean =
@@ -117,7 +127,7 @@ class Win32Dxva2Controller : MonitorController {
     }
 
     /** Whether the G95NC has been found at least once this session, so a later failure to find it
-     * (e.g. mid-switch) isn't reported as "not found - is DDC/CI enabled?". */
+     * (e.g. mid-switch) isn't reported as "not found". */
     private var everFound = false
 
     /** Layout and pane-source writes wait for the monitor's readback (see LayoutWriter.Confirm). */
@@ -182,7 +192,7 @@ class Win32Dxva2Controller : MonitorController {
         val callback = WinUser.MONITORENUMPROC { hMonitor, _, _, _ ->
             val countRef = IntByReference()
             if (Dxva2.INSTANCE.GetNumberOfPhysicalMonitorsFromHMONITOR(hMonitor, countRef) && countRef.value > 0) {
-                val array = Array(countRef.value) { Dxva2.PHYSICAL_MONITOR() }
+                val array = physicalMonitorArray(countRef.value)
                 if (Dxva2.INSTANCE.GetPhysicalMonitorsFromHMONITOR(hMonitor, countRef.value, array)) {
                     array.forEachIndexed { index, pm ->
                         val handle = pm.hPhysicalMonitor ?: return@forEachIndexed
@@ -209,7 +219,7 @@ class Win32Dxva2Controller : MonitorController {
                 RuntimeException("The monitor isn't answering right now (it may still be switching). Try again in a moment.")
             )
             else -> LastControllerError.record(
-                RuntimeException("G95NC not found: no Samsung monitor answered with a PBP status. Is DDC/CI enabled in the monitor's menu?")
+                RuntimeException("G95NC not found: no Samsung monitor answered with a PBP status. Check the monitor is on and its cable is connected to this PC, then try again.")
             )
         }
         cachedHandle = selected

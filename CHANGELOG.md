@@ -13,6 +13,12 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ### Added
+- Windows: control the monitor when DisplayPort is the only connection on the desktop. Its
+  DisplayPort 2.1 link doesn't answer DDC/CI outside PBP, which left the app with "G95NC not
+  found". If no desktop connection answers, the app now reaches the monitor through a second
+  connected cable (e.g. HDMI) that isn't on the desktop, using NVIDIA's NVAPI. NVIDIA GPUs only.
+- Dashboard "Monitor" section: brightness slider, and Core Lighting on/off, effect and colour
+  (VCP `F8`-`FA`). CoreSync is shown but can only be changed in the monitor's menu.
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): how the G95NC's DDC/CI control works, as measured -
   state bits, what each command does in each state, how to get from any state to any layout,
   timing, pane inputs, and what's still unknown.
@@ -75,6 +81,7 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
 - When the monitor can't be reached, the dashboard suggests recovering a black screen
   (Win + Ctrl + Shift + B on Windows, or a monitor power-cycle).
 - Debug panel: shows the decoded E2 value and reads every vendor code a real G95NC answers.
+- The layout diagram and preset thumbnails use the panel's 32:9 shape.
 
 ## [1.1.1] - 2026-11-16
 

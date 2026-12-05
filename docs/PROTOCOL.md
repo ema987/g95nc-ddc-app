@@ -178,12 +178,27 @@ This part comes from the earlier work and the app's existing behaviour; it wasn'
   more `60` reads than the other. Reading E2 a few times on each connection and using the one that
   answers most consistently avoids it.
 - The monitor's capabilities string couldn't be read over DXVA2.
+- **DisplayPort 2.1 doesn't answer DDC/CI** outside PBP/PiP: reads fail with `0xC0262589`
+  (`ERROR_GRAPHICS_DDCCI_INVALID_MESSAGE_COMMAND`) and writes are ignored. With the monitor's
+  DisplayPort version set to 1.4 it answers, but 7680×2160 then runs at 60 Hz at most (240 Hz
+  only at 5120×1440). Measured on an RTX 5070 Ti, matching the RTX 5090 report in
+  [#10](https://github.com/ema987/g95nc-ddc-app/issues/10), which also found it stays broken after
+  dropping back from 240 Hz until the link is reset.
+- **HDMI answers even when it isn't on the Windows desktop**, but DXVA2 only reaches displays that
+  are. With DisplayPort as the only desktop display and HDMI also connected, the app talks to the
+  HDMI connection through NVIDIA's NVAPI I2C functions (`NvAPI_I2CWrite` / `NvAPI_I2CRead`, DDC
+  port, address `0x6E`), framing DDC/CI itself. It reports the same state, and layout, input,
+  brightness and lighting writes all work over it. NVAPI on the active DisplayPort 2.1 output
+  returned nothing, so a single DisplayPort cable can't be reached this way.
+- Two programs talking DDC/CI to the monitor at the same time (e.g. another monitor-control tool
+  polling it) garble each other's replies. Replies are checksummed, so they're rejected and retried.
 
 ## Other codes that answer
 
 A read-only scan of `E0`-`FF` found these answering besides E2, E3 and E8: `E0`, `E1`, `E4`,
 `E5`, `E6`, `E9`, `EB`, `EC`, `ED`, `EE`, `EF`, `F1`, `F2`, `F5`, `F7`, `F8`, `F9`, `FA`, `FC`,
-`FD`, `FE` (some only intermittently). Their meanings are unknown. What's been seen:
+`FD`, `FE` (some only intermittently). `F8`-`FA` are the rear lighting (below); the others'
+meanings are unknown. What's been seen:
 
 - `ED`, `EE` and `EF` read `0x00FD` while PBP/PiP is on and `0x0000` while off.
 - `F2` changed from `0x0000` to `0x0010` when the PiP position was changed in the menu, but it
@@ -195,6 +210,23 @@ A read-only scan of `E0`-`FF` found these answering besides E2, E3 and E8: `E0`,
 
 None of these should be written without knowing what they do. No code is known that **sets** PiP
 size or position; finding one safely would mean tracing what Samsung's own software sends.
+
+## Brightness and Core Lighting
+
+Brightness is the standard MCCS `10`, with a maximum of `50` on this monitor (not `100`).
+
+The rear Core Lighting uses three codes that the capabilities string doesn't list, decoded in
+[genedeng-ca's notes](https://gist.github.com/genedeng-ca/5ac2fb01ed7764c4122e1d2eef354414) and
+confirmed here (read and write, firmware 1009.2):
+
+| VCP | Meaning | Values |
+|---|---|---|
+| `F8` | Lighting source | `00` off, `01` manual; `03` = CoreSync, read-only |
+| `F9` | Effect (manual) | `00` Aurora, `01` Aurora Rotation, `02` Comet, `03` Static, `04` Rainbow, `05` Breathing |
+| `FA` | Colour | `00`-`33`: the menu's 13 × 4 palette, row-major (`row * 13 + column`) |
+
+`F9` and `FA` read `0xFD` when they don't apply (lighting off, an effect without colour, or
+CoreSync). While CoreSync is on, all three are read-only; it can only be turned off in the menu.
 
 ## Things to know before testing
 

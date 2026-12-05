@@ -99,6 +99,9 @@ fun LayoutDiagramPreview(preset: Preset, modifier: Modifier = Modifier) {
     )
 }
 
+/** The G95NC's 7680 x 2160 panel. */
+private const val PANEL_ASPECT_RATIO = 32f / 9f
+
 @Composable
 private fun LayoutDiagramContent(
     layout: Layout?,
@@ -111,7 +114,7 @@ private fun LayoutDiagramContent(
 ) {
     Box(
         modifier = modifier
-            .aspectRatio(16f / 9f)
+            .aspectRatio(PANEL_ASPECT_RATIO)
             .clip(RoundedCornerShape(12.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
@@ -393,7 +396,7 @@ fun PresetThumbnail(preset: Preset, modifier: Modifier = Modifier) {
 
     Box(
         modifier = modifier
-            .aspectRatio(16f / 9f)
+            .aspectRatio(PANEL_ASPECT_RATIO)
             .clip(RoundedCornerShape(6.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))

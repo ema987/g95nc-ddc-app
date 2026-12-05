@@ -54,15 +54,21 @@ private fun IconTooltip(text: String, content: @Composable () -> Unit) {
     )
 }
 
+private val LIGHTING_VCP_LABELS = mapOf(
+    CoreLighting.SOURCE_VCP to "Lighting source",
+    CoreLighting.EFFECT_VCP to "Lighting effect",
+    CoreLighting.COLOUR_VCP to "Lighting colour"
+)
+
 /** Every VCP code this app knows about, read-only, for the Settings debug panel: the four it
- * uses, then every vendor-range code a real G95NC answered in a full E0-FF scan (2026-11-30),
- * meanings unknown (see INVESTIGATIONS.md). */
+ * uses, then every vendor-range code a real G95NC answered in a full E0-FF scan (2026-11-30).
+ * Apart from the lighting codes, their meanings are unknown (see INVESTIGATIONS.md). */
 private val DEBUG_VCP_CODES = listOf(
     "E2" to "Layout", "E3" to "Pane sources", "E8" to "Audio source", "60" to "Main input"
 ) + listOf(
     "E0", "E1", "E4", "E5", "E6", "E9", "EB", "EC", "ED", "EE", "EF",
     "F1", "F2", "F5", "F7", "F8", "F9", "FA", "FC", "FD", "FE"
-).map { it to "Unknown" }
+).map { it to (LIGHTING_VCP_LABELS[it] ?: "Unknown") }
 
 /** The dashboard's one-line description of what the monitor is showing. */
 internal fun statusLayoutText(status: MonitorStatus): String = when (val layout = status.layout) {
@@ -399,7 +405,7 @@ fun Dashboard(
                         isBusy = isBusy,
                         onExecuteAction = { action -> onExecuteAction(safeMode, action) },
                         onExecuteAudioAction = { action -> onExecuteAction(false, action) },
-                        modifier = Modifier.fillMaxWidth(0.55f)
+                        modifier = Modifier.fillMaxWidth(0.9f)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
@@ -538,7 +544,7 @@ fun Dashboard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                PresetThumbnail(preset, modifier = Modifier.width(56.dp))
+                                PresetThumbnail(preset, modifier = Modifier.width(96.dp))
                                 Spacer(modifier = Modifier.weight(1f))
                                 IconTooltip("Edit preset") {
                                     IconButton(
@@ -589,6 +595,10 @@ fun Dashboard(
                         HorizontalDivider()
                     }
                 }
+
+                Spacer(modifier = Modifier.height(28.dp))
+                MonitorExtrasSection(controller = controller, isBusy = isBusy, refreshKey = status)
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }

@@ -4,6 +4,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.TooltipArea
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -27,7 +30,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /** Hover tooltip for an icon-only control - these have a contentDescription for accessibility,
- * but nothing visible on hover otherwise, which makes them hard to discover on first use. */
+ * but nothing visible on hover otherwise, which makes them hard to discover on first use. Also
+ * used for the layout picker's pane widths/ratios. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun IconTooltip(text: String, content: @Composable () -> Unit) {
@@ -50,12 +54,71 @@ private fun IconTooltip(text: String, content: @Composable () -> Unit) {
     )
 }
 
-/** Every VCP code this app knows about, read-only, for the Settings debug panel. */
-private val DEBUG_VCP_CODES = listOf(
-    "E2" to "Layout", "E3" to "Pane sources", "E8" to "Audio source", "60" to "Main input",
-    "ED" to "Unknown", "EF" to "Unknown", "F1" to "Unknown",
-    "F8" to "Unknown", "F9" to "Unknown", "FA" to "Unknown"
+private val LIGHTING_VCP_LABELS = mapOf(
+    CoreLighting.SOURCE_VCP to "Lighting source",
+    CoreLighting.EFFECT_VCP to "Lighting effect",
+    CoreLighting.COLOUR_VCP to "Lighting colour"
 )
+
+/** Every VCP code this app knows about, read-only, for the Settings debug panel: the four it
+ * uses, then every vendor-range code a real G95NC answered in a full E0-FF scan (2026-11-30).
+ * Apart from the lighting codes, their meanings are unknown (see INVESTIGATIONS.md). */
+private val DEBUG_VCP_CODES = listOf(
+    "E2" to "Layout", "E3" to "Pane sources", "E8" to "Audio source", "60" to "Main input"
+) + listOf(
+    "E0", "E1", "E4", "E5", "E6", "E9", "EB", "EC", "ED", "EE", "EF",
+    "F1", "F2", "F5", "F7", "F8", "F9", "FA", "FC", "FD", "FE"
+).map { it to (LIGHTING_VCP_LABELS[it] ?: "Unknown") }
+
+/** The dashboard's one-line description of what the monitor is showing. */
+internal fun statusLayoutText(status: MonitorStatus): String = when (val layout = status.layout) {
+    null -> "Unknown layout"
+    Layout.OFF -> status.rememberedLayout?.let { "Off (remembers ${it.description})" } ?: "Off"
+    Layout.PIP -> "PiP"
+    else -> "${layout.group.title} · ${layout.description}"
+}
+
+/** Layout picker entries, in the monitor menu's order and wording, grouped (2-way / 3-way), with
+ * each layout's pane widths and aspect ratios on hover. Shared by the dashboard and the preset
+ * editor. */
+@Composable
+internal fun LayoutMenuItems(onPick: (Layout) -> Unit) {
+    val groups = Layout.choices.groupBy { it.group }
+    groups.entries.forEachIndexed { groupIndex, (group, layouts) ->
+        if (groupIndex > 0) HorizontalDivider()
+        if (layouts.size > 1) {
+            Text(
+                group.title,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp, bottom = 2.dp)
+            )
+        }
+        layouts.forEach { layout ->
+            IconTooltip(layout.hoverText) {
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LayoutGlyph(layout)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(layout.description)
+                        }
+                    },
+                    onClick = { onPick(layout) },
+                    modifier = Modifier.testTag("layoutOption_${layout.name}")
+                )
+            }
+        }
+    }
+}
+
+/** Human-readable meaning of an E2 readback, for the debug panel. */
+internal fun describeE2(e2: Int): String {
+    val status = DdcStatusReader.decodeE2(e2) ?: return "not a layout status"
+    val layout = Layout.fromStatusIndex(status.layoutIndex)?.description ?: "layout #${status.layoutIndex}"
+    val pip = if (status.pipBits != 0) ", PiP bits 0x" + status.pipBits.toString(16).uppercase() else ""
+    return (if (status.on) "on: $layout" else "off, remembers $layout") + pip
+}
 
 /**
  * Collapsed-by-default raw VCP register dump - not meant to be prominent for the end user, just
@@ -95,12 +158,24 @@ private fun DebugInfoSection(controller: MonitorController) {
             }
         }
         rawValues?.let { values ->
+            val lines = DEBUG_VCP_CODES.map { (code, label) ->
+                val value = values[code]
+                val hex = value?.let { "0x" + it.toString(16).uppercase().padStart(4, '0') } ?: "read failed"
+                val decoded = if (code == "E2" && value != null) "  (${describeE2(value)})" else ""
+                "$code ($label): $hex$decoded"
+            }
+            val clipboard = LocalClipboardManager.current
             Spacer(modifier = Modifier.height(4.dp))
-            Column(modifier = Modifier.testTag("debugRawVcpValues")) {
-                DEBUG_VCP_CODES.forEach { (code, label) ->
-                    val value = values[code]
-                    val hex = value?.let { "0x" + it.toString(16).padStart(2, '0') } ?: "read failed"
-                    Text("$code ($label): $hex", style = MonoTextStyle)
+            TextButton(
+                onClick = { clipboard.setText(AnnotatedString(lines.joinToString("\n"))) },
+                modifier = Modifier.testTag("copyRawVcpButton")
+            ) {
+                Text("Copy", style = MaterialTheme.typography.labelSmall)
+            }
+            // Selectable as well, so a few lines can be picked out instead of copying them all.
+            SelectionContainer {
+                Column(modifier = Modifier.testTag("debugRawVcpValues")) {
+                    lines.forEach { Text(it, style = MonoTextStyle) }
                 }
             }
         }
@@ -200,8 +275,8 @@ fun Dashboard(
 
         // A transient notice for a write that reported failure even though a subsequent status
         // read still succeeded (so the "recovery exhausted" screen below never shows) - without
-        // this, that kind of failure was completely silent. Auto-dismisses itself (see Main.kt),
-        // but can also be closed manually.
+        // this, that kind of failure was completely silent. Stays until closed or the next action
+        // (see runBusy in Main.kt); the text is selectable so it can be copied.
         if (actionFailureMessage != null) {
             Surface(
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -213,12 +288,13 @@ fun Dashboard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        "That last action may not have applied: $actionFailureMessage",
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f)
-                    )
+                    SelectionContainer(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "That last action may not have applied: $actionFailureMessage",
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
                     IconButton(onClick = onDismissActionFailure) {
                         Icon(
                             Icons.Default.Close,
@@ -274,12 +350,28 @@ fun Dashboard(
                         )
                         LastControllerError.message?.let { reason ->
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                reason,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                            SelectionContainer {
+                                Text(
+                                    reason,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            // A layout switch can leave the display black until the graphics link
+                            // is reset - seen on real hardware, independent of this app.
+                            if (Platform.detect() == Platform.WINDOWS) {
+                                "If the screen went black after a layout change, press Win + Ctrl + Shift + B (resets the graphics driver) or turn the monitor off and on, then Try Again."
+                            } else {
+                                "If the screen went black after a layout change, turn the monitor off and on, then Try Again."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 24.dp)
+                        )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             "Ensure your G95NC is running firmware 1009.2 (M-C9557GGPA-1009.2); earlier versions do not support PBP DDC/CI commands.",
@@ -313,12 +405,12 @@ fun Dashboard(
                         isBusy = isBusy,
                         onExecuteAction = { action -> onExecuteAction(safeMode, action) },
                         onExecuteAudioAction = { action -> onExecuteAction(false, action) },
-                        modifier = Modifier.fillMaxWidth(0.55f)
+                        modifier = Modifier.fillMaxWidth(0.9f)
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    status.layout?.description ?: "Unknown layout",
+                    statusLayoutText(status),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -334,22 +426,11 @@ fun Dashboard(
                         Text(status.layout?.description ?: "Select Layout")
                     }
                     DropdownMenu(expanded = expandedLayout, onDismissRequest = { expandedLayout = false }) {
-                        Layout.entries.forEach { layout ->
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        LayoutGlyph(layout)
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(layout.description)
-                                    }
-                                },
-                                onClick = {
-                                    expandedLayout = false
-                                    onExecuteAction(safeMode) { _ ->
-                                        controller.setLayout(layout)
-                                    }
-                                }
-                            )
+                        LayoutMenuItems { layout ->
+                            expandedLayout = false
+                            onExecuteAction(safeMode) { _ ->
+                                controller.setLayout(layout)
+                            }
                         }
                     }
                 }
@@ -463,7 +544,7 @@ fun Dashboard(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                PresetThumbnail(preset, modifier = Modifier.width(56.dp))
+                                PresetThumbnail(preset, modifier = Modifier.width(96.dp))
                                 Spacer(modifier = Modifier.weight(1f))
                                 IconTooltip("Edit preset") {
                                     IconButton(
@@ -514,6 +595,10 @@ fun Dashboard(
                         HorizontalDivider()
                     }
                 }
+
+                Spacer(modifier = Modifier.height(28.dp))
+                MonitorExtrasSection(controller = controller, isBusy = isBusy, refreshKey = status)
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
@@ -618,14 +703,9 @@ internal fun PresetEditorDialog(
                             Text(selectedLayout.description, maxLines = 1)
                         }
                         DropdownMenu(expanded = layoutExpanded, onDismissRequest = { layoutExpanded = false }) {
-                            Layout.entries.forEach { layout ->
-                                DropdownMenuItem(
-                                    text = { Text(layout.description) },
-                                    onClick = {
-                                        selectedLayout = layout
-                                        layoutExpanded = false
-                                    }
-                                )
+                            LayoutMenuItems { layout ->
+                                selectedLayout = layout
+                                layoutExpanded = false
                             }
                         }
                     }
@@ -786,6 +866,20 @@ fun OnboardingWizard(
     }
 }
 
+/** A Settings checkbox with its label to the right. */
+@Composable
+private fun LabeledCheckbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit, label: String, testTag: String? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = testTag?.let { Modifier.testTag(it) } ?: Modifier
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(label)
+    }
+}
+
 @Composable
 fun SettingsModal(
     config: AppConfig,
@@ -800,6 +894,7 @@ fun SettingsModal(
     var bdPath by remember { mutableStateOf(config.betterdisplaycliPath) }
     var enableCountdown by remember { mutableStateOf(config.enableSafetyCountdown) }
     var checkUpdatesAtLaunch by remember { mutableStateOf(config.checkUpdatesAtLaunch) }
+    var closeToTray by remember { mutableStateOf(config.closeToTray) }
     val showStartAtLogin = platform == Platform.MAC && loginItem?.isSupported == true
     var startAtLogin by remember { mutableStateOf(loginItem?.isEnabled == true) }
     var startAtLoginError by remember { mutableStateOf<String?>(null) }
@@ -908,36 +1003,20 @@ fun SettingsModal(
         }
         Spacer(modifier = Modifier.height(16.dp))
 
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = enableCountdown,
-                onCheckedChange = { enableCountdown = it }
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Enable Safety Countdown (auto-revert changes)")
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(
-                checked = checkUpdatesAtLaunch,
-                onCheckedChange = { checkUpdatesAtLaunch = it },
-                modifier = Modifier.testTag("checkUpdatesCheckbox")
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Check for updates at launch")
-        }
+        LabeledCheckbox(enableCountdown, { enableCountdown = it }, "Enable Safety Countdown (auto-revert changes)")
+        LabeledCheckbox(checkUpdatesAtLaunch, { checkUpdatesAtLaunch = it }, "Check for updates at launch", "checkUpdatesCheckbox")
+        LabeledCheckbox(
+            closeToTray, { closeToTray = it },
+            if (platform == Platform.MAC) "Close to menu bar" else "Close to system tray",
+            "closeToTrayCheckbox"
+        )
 
         // macOS only: Linux autostart is set up by install.sh, and Windows has none yet.
         if (showStartAtLogin) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = startAtLogin,
-                    onCheckedChange = { startAtLogin = it; startAtLoginError = null },
-                    modifier = Modifier.testTag("startAtLoginCheckbox")
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Start at login (in the menu bar, without opening this window)")
-            }
+            LabeledCheckbox(
+                startAtLogin, { startAtLogin = it; startAtLoginError = null },
+                "Start at login (in the menu bar, without opening this window)", "startAtLoginCheckbox"
+            )
             startAtLoginError?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
@@ -983,6 +1062,7 @@ fun SettingsModal(
                         betterdisplaycliPath = bdPath,
                         enableSafetyCountdown = enableCountdown,
                         checkUpdatesAtLaunch = checkUpdatesAtLaunch,
+                        closeToTray = closeToTray,
                         themeMode = themeMode
                     ))
                 }

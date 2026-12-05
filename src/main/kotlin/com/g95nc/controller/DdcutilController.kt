@@ -107,9 +107,16 @@ class DdcutilController(
 
     override suspend fun getRawVcp(vcp: String): Int? = getVcpValue(vcp)
 
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean = setVcpValue(vcp, value.toString())
+
     override suspend fun setLayout(layout: Layout): Boolean {
-        val hexValue = "0x" + layout.code.toString(16).padStart(2, '0')
-        return setVcpValue("E2", hexValue)
+        return LayoutWriter.setLayout(
+            layout,
+            // Fixed waits, no readback polling: untested on real Linux hardware (see LayoutWriter).
+            LayoutWriter.Fixed(),
+            write = { code -> setVcpValue("E2", "0x" + code.toString(16).padStart(2, '0')) },
+            readE2 = { getVcpValue("E2") ?: getVcpValue("0xE2") }
+        )
     }
 
     override suspend fun setMainSource(sourceCode: SourceCode): Boolean {

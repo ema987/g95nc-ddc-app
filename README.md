@@ -125,9 +125,9 @@ a new tag instead of step 2 - the installers get attached to it and your notes a
 ## Debug mode
 Settings has a collapsed-by-default "Show Debug Info" section (not shown prominently, since it's
 meant for development/troubleshooting rather than everyday use) that reads and displays the raw
-values of every VCP code this app knows about, including six seen on the wire but never decoded
-(see [INVESTIGATIONS.md](INVESTIGATIONS.md)). It only reads - it never writes - so it's safe to
-use freely while diagnosing an issue.
+values of every VCP code this app knows about, including the vendor codes the monitor answers but
+nobody has decoded yet (see [docs/PROTOCOL.md](docs/PROTOCOL.md)), with a Copy button. It only
+reads - it never writes - so it's safe to use freely while diagnosing an issue.
 
 ## Design notes
 - **No background status polling, by design.** The dashboard fetches the monitor's status once
@@ -140,11 +140,12 @@ use freely while diagnosing an issue.
   the on-screen state and the app's displayed state drift apart, hit Refresh.
 
 ## Known limitations / open investigations
-This README stays focused on installing and using the app. Real-hardware findings, unresolved
-DDC/CI protocol questions, and deliberately-deferred fixes (3-way PBP status decoding, an
-Off/Single Source false-read quirk, DDC/CI channel degradation under heavy use, undecoded VCP
-codes, HDMI 3 confirmation, and a 3-way settle-delay TODO) have moved to
-[INVESTIGATIONS.md](INVESTIGATIONS.md).
+This README stays focused on installing and using the app. How the monitor's DDC/CI control
+actually works (measured on a real G95NC, Windows, firmware 1009.2) is written up in
+[docs/PROTOCOL.md](docs/PROTOCOL.md). Unresolved questions and deliberately-deferred fixes live in
+[INVESTIGATIONS.md](INVESTIGATIONS.md): 3-way panes 1-2 not being readable yet, an Off/Single
+Source false-read quirk, DDC/CI channel degradation under heavy use, undecoded vendor codes, and
+Linux/macOS timing that hasn't been re-tested.
 
 ## Parked ideas (not yet decided)
 - **Keyboard shortcuts** for common actions (layout/source switching, presets). Not yet

@@ -112,9 +112,16 @@ class BetterDisplayCliController(
 
     override suspend fun getRawVcp(vcp: String): Int? = getVcpValue("0x$vcp")
 
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean = setVcpValue("0x$vcp", value.toString())
+
     override suspend fun setLayout(layout: Layout): Boolean {
-        val hexValue = "0x" + layout.code.toString(16).padStart(2, '0')
-        return setVcpValue("0xE2", hexValue)
+        return LayoutWriter.setLayout(
+            layout,
+            // Fixed waits, no readback polling: untested on real macOS hardware (see LayoutWriter).
+            LayoutWriter.Fixed(),
+            write = { code -> setVcpValue("0xE2", "0x" + code.toString(16).padStart(2, '0')) },
+            readE2 = { getVcpValue("0xE2") }
+        )
     }
 
     override suspend fun setMainSource(sourceCode: SourceCode): Boolean {

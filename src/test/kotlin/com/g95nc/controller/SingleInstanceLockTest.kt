@@ -4,7 +4,9 @@ import java.io.File
 import kotlin.io.path.createTempDirectory
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingleInstanceLockTest {
@@ -50,5 +52,17 @@ class SingleInstanceLockTest {
 
         assertTrue(lock.acquire())
         assertTrue(nestedPath.exists())
+    }
+
+    @Test
+    fun testAcquire_recordsThisProcessIdForASecondLaunchToRead() {
+        val path = File(tempDir, "app.lock")
+        assertTrue(SingleInstanceLock(path).acquire())
+        assertEquals(ProcessHandle.current().pid(), SingleInstanceLock(path).lockHolderPid())
+    }
+
+    @Test
+    fun testLockHolderPid_isNullWhenNoneWasRecorded() {
+        assertNull(SingleInstanceLock(File(tempDir, "app.lock")).lockHolderPid())
     }
 }

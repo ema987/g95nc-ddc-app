@@ -14,6 +14,9 @@ interface MonitorController {
      */
     suspend fun getRawVcp(vcp: String): Int?
 
+    /** Writes a raw VCP code (e.g. "F8", "10"); the caller owns the meaning of the value. */
+    suspend fun setRawVcp(vcp: String, value: Int): Boolean
+
     /**
      * True when [setLayout]/[setSource] only return once the monitor's readback confirms the
      * change, so callers can skip their own fixed settle delays. Only the Windows controller does

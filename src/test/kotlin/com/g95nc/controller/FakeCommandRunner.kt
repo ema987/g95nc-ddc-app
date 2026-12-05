@@ -24,6 +24,7 @@ class FakeMonitorController(
         data class SetMainSource(val source: SourceCode) : Call()
         data class SetSource(val channel: PaneChannel, val source: SourceCode) : Call()
         data class SetAudioSource(val audioCode: Int) : Call()
+        data class SetRawVcp(val vcp: String, val value: Int) : Call()
     }
 
     val calls = mutableListOf<Call>()
@@ -53,4 +54,9 @@ class FakeMonitorController(
     override suspend fun isToolAvailable(): Boolean = true
 
     override suspend fun getRawVcp(vcp: String): Int? = rawVcpValues[vcp]
+
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean {
+        calls.add(Call.SetRawVcp(vcp, value))
+        return shouldSucceed
+    }
 }

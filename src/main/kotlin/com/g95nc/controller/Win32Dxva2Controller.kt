@@ -72,6 +72,15 @@ class Win32Dxva2Controller : MonitorController {
     // We now discover the handle once and reuse it, only re-discovering on failure.
     private var cachedHandle: Pointer? = null
 
+    /**
+     * Used only when no DXVA2 connection answers. DXVA2 only reaches outputs on the Windows
+     * desktop, and the G95NC's DisplayPort 2.1 link doesn't answer DDC/CI outside PBP, so a desktop
+     * showing only that link leaves DXVA2 nothing. NVAPI also reaches a connected output that is
+     * off the desktop, such as a second cable on HDMI.
+     */
+    private var nvApiChannel: NvApiChannel? = null
+    private val nvApi: NvApi? by lazy { NvApi.load() }
+
     /** When monitors were last enumerated and probed; see [REDISCOVER_MIN_INTERVAL_MS]. */
     private var lastDiscoveryMs: Long? = null
 
@@ -178,16 +187,34 @@ class Win32Dxva2Controller : MonitorController {
         return score
     }
 
-    private fun findG95NChandle(forceRefresh: Boolean = false): Pointer? {
-        if (!forceRefresh && cachedHandle != null) return cachedHandle
+    private fun nvApiProbeScore(channel: NvApiChannel): Int =
+        (1..E2_PROBE_READS).count { channel.get(0xE2)?.let { DdcStatusReader.decodeE2(it) } != null }
+
+    private fun findNvApiChannel(): NvApiChannel? {
+        val api = nvApi ?: return null
+        return api.connectedDisplayIds()
+            .mapNotNull { api.output(it) }
+            .map { NvApiChannel(api, it) }
+            .map { it to nvApiProbeScore(it) }
+            .filter { it.second > 0 }
+            .maxByOrNull { it.second }
+            ?.first
+    }
+
+    private fun hasConnection(): Boolean = cachedHandle != null || nvApiChannel != null
+
+    /** Finds the G95NC; afterwards [cachedHandle] or [nvApiChannel] is set if it was found. */
+    private fun findG95Nc(forceRefresh: Boolean = false) {
+        if (!forceRefresh && hasConnection()) return
         val now = nowMs()
         lastDiscoveryMs?.let { last ->
-            // Too soon to rediscover: hand back what we have (possibly stale or null), and let
+            // Too soon to rediscover: keep what we have (possibly stale or nothing), and let
             // the caller's retry/poll loop come back later.
-            if (now - last < REDISCOVER_MIN_INTERVAL_MS) return cachedHandle
+            if (now - last < REDISCOVER_MIN_INTERVAL_MS) return
         }
         lastDiscoveryMs = now
         releaseCachedHandle()
+        nvApiChannel = null
 
         val handles = mutableListOf<Pointer>()
         val hardwareIds = mutableListOf<String?>()
@@ -215,9 +242,11 @@ class Win32Dxva2Controller : MonitorController {
         }
         val selected = chooseConnection(candidates)?.let { handles[it] }
         handles.filter { it != selected }.forEach { Dxva2.INSTANCE.DestroyPhysicalMonitor(it) }
+        cachedHandle = selected
+        if (selected == null) nvApiChannel = findNvApiChannel()
 
         when {
-            selected != null -> everFound = true
+            hasConnection() -> everFound = true
             everFound -> LastControllerError.record(
                 RuntimeException("The monitor isn't answering right now (it may still be switching). Try again in a moment.")
             )
@@ -225,34 +254,39 @@ class Win32Dxva2Controller : MonitorController {
                 RuntimeException("G95NC not found: no Samsung monitor answered with a PBP status. Check the monitor is on and its cable is connected to this PC, then try again.")
             )
         }
-        cachedHandle = selected
-        return selected
+    }
+
+    private fun readOnce(vcp: Int): Int? {
+        cachedHandle?.let { handle ->
+            val curRef = IntByReference()
+            return if (Dxva2.INSTANCE.GetVCPFeatureAndVCPFeatureReply(handle, vcp.toByte(), null, curRef, null)) curRef.value else null
+        }
+        return nvApiChannel?.get(vcp)
+    }
+
+    private fun writeOnce(vcp: Int, value: Int): Boolean {
+        cachedHandle?.let { return Dxva2.INSTANCE.SetVCPFeature(it, vcp.toByte(), value) }
+        return nvApiChannel?.set(vcp, value) == true
     }
 
     private suspend fun getVcpValue(vcp: Int): Int? = withContext(Dispatchers.IO) {
-        val handle = findG95NChandle() ?: return@withContext null
-        val curRef = IntByReference()
-        if (Dxva2.INSTANCE.GetVCPFeatureAndVCPFeatureReply(handle, vcp.toByte(), null, curRef, null)) {
-            return@withContext curRef.value
-        }
+        findG95Nc()
+        if (!hasConnection()) return@withContext null
+        readOnce(vcp)?.let { return@withContext it }
 
-        // Handle may have gone stale (monitor sleep/reconnect, or Windows re-enumerating displays
-        // after a layout change) - rediscover once and retry.
-        val refreshed = findG95NChandle(forceRefresh = true) ?: return@withContext null
-        val retryRef = IntByReference()
-        if (Dxva2.INSTANCE.GetVCPFeatureAndVCPFeatureReply(refreshed, vcp.toByte(), null, retryRef, null)) {
-            retryRef.value
-        } else {
-            null
-        }
+        // Connection may have gone stale (monitor sleep/reconnect, or Windows re-enumerating
+        // displays after a layout change) - rediscover once and retry.
+        findG95Nc(forceRefresh = true)
+        readOnce(vcp)
     }
 
     private suspend fun setVcpValue(vcp: Int, value: Int): Boolean = withContext(Dispatchers.IO) {
-        val handle = findG95NChandle() ?: return@withContext false
-        if (Dxva2.INSTANCE.SetVCPFeature(handle, vcp.toByte(), value)) return@withContext true
+        findG95Nc()
+        if (!hasConnection()) return@withContext false
+        if (writeOnce(vcp, value)) return@withContext true
 
-        val refreshed = findG95NChandle(forceRefresh = true) ?: return@withContext false
-        Dxva2.INSTANCE.SetVCPFeature(refreshed, vcp.toByte(), value)
+        findG95Nc(forceRefresh = true)
+        writeOnce(vcp, value)
     }
 
     private fun parseVcpCode(vcp: String): Int? = vcp.removePrefix("0x").toIntOrNull(16)
@@ -268,6 +302,9 @@ class Win32Dxva2Controller : MonitorController {
     }
 
     override suspend fun getRawVcp(vcp: String): Int? = parseVcpCode(vcp)?.let { getVcpValue(it) }
+
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean =
+        parseVcpCode(vcp)?.let { setVcpValue(it, value) } ?: false
 
     override suspend fun setLayout(layout: Layout): Boolean {
         return LayoutWriter.setLayout(

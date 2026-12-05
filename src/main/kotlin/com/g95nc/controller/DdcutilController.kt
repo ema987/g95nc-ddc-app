@@ -107,6 +107,8 @@ class DdcutilController(
 
     override suspend fun getRawVcp(vcp: String): Int? = getVcpValue(vcp)
 
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean = setVcpValue(vcp, value.toString())
+
     override suspend fun setLayout(layout: Layout): Boolean {
         return LayoutWriter.setLayout(
             layout,

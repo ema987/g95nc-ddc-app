@@ -112,6 +112,8 @@ class BetterDisplayCliController(
 
     override suspend fun getRawVcp(vcp: String): Int? = getVcpValue("0x$vcp")
 
+    override suspend fun setRawVcp(vcp: String, value: Int): Boolean = setVcpValue("0x$vcp", value.toString())
+
     override suspend fun setLayout(layout: Layout): Boolean {
         return LayoutWriter.setLayout(
             layout,

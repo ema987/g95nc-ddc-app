@@ -21,18 +21,31 @@ monitor (2026-09-06) confirmed it switches correctly, so this app's own code tre
 normal, confirmed input rather than a tentative one. (The protocol repo itself is left as-is; this
 just documents that our usage of it is verified.)
 
-## 3-way PBP: panes 1 and 2 still can't be read back
+## 3-way PBP `E3` readback format (resolved)
 
-Partly resolved (see [docs/PROTOCOL.md](docs/PROTOCOL.md)). In 3-way, `DdcStatusReader.panesFromE3()` reports pane
-3 from E3's low byte, and the dashboard shows panes 1-2 as "Not reported". `Preset.matchesStatus()`
-treats panes 1-2 as matching in 3-way, so a 3-way preset's "Active" badge depends on the layout and
-pane 3 only. Previously the whole 3-way status read failed, because `0x86` isn't a valid source code.
+Previously, `DdcStatusReader.readStatus()` decoded VCP `0xE3` as two 8-bit values (`PANE_1`/`PANE_2`),
+which worked for 2-way PBP and PiP but broke in 3-way PBP (`PBP_3_*`) because the monitor returns a
+packed 16-bit value that does not match two 8-bit `SourceCode.e3Code` bytes.
 
-Still open: the high byte's format (one data point: `0x86` with pane 1 = HDMI 2, pane 2 = DP;
-upstream reported `0xc0` for a different, unrecorded combination). What's needed: E3 readings in
-3-way while changing pane 1 or pane 2 one at a time, ideally using inputs that aren't the test
-PC's own displays. Until then, applying a 3-way preset always writes panes 1-2, since there's no
-readback to show they already match.
+**Confirmed 3-way format (firmware `1009.2`, verified live 2026-12-22):**
+- Bit 15 (`0x8000`): `1` (3-way marker)
+- Bits 14..10 (`(e3 shr 10) and 0x1F`): `PaneChannel.PANE_1` (Left) `SourceCode.e3Code`
+- Bits 9..5 (`(e3 shr 5) and 0x1F`): `PaneChannel.PANE_2` (Middle) `SourceCode.e3Code`
+- Bits 4..0 (`e3 and 0x1F`): `PaneChannel.PANE_3` (Right) `SourceCode.e3Code`
+
+Observed real-hardware captures confirming the encoding:
+- `0xC022` (`1 | 10000 | 00001 | 00010`) — Linux/`ddcutil`, `E2 = 0x3907`: DP / HDMI 2 / HDMI 3
+- `0xC020` (`1 | 10000 | 00001 | 00000`) — Linux/`ddcutil`, after `setvcp E3 0x0200`: DP / HDMI 2 / HDMI 1
+- `0x8602` (`1 | 00001 | 10000 | 00010`) — Windows/DXVA2 (reported in PR #11): HDMI 2 / DP / HDMI 3
+
+Note for `ddcutil` on Linux: `ddcutil setvcp E3 <value>` reports `DDCRC_VERIFY` unless `--noverify`
+is passed, because the monitor returns the packed status rather than echoing the write payload.
+
+**Fix applied:** `DdcStatusReader.decodeE2()` / `layoutFromE2()` decodes E2 as bit fields (mapping
+`0x3907` to `Layout.PBP_3_EQUAL`), and `DdcStatusReader.panesFromE3()` decodes all three 5-bit pane
+fields for `LayoutGroup.THREE_WAY` (keeping the 2-byte decode for 2-way/PiP). Regression tests
+covering these captures, all source-code combinations, invalid/non-3-way echoes, and
+`Preset.matchesStatus()` are in `DdcStatusReaderTest.kt`.
 
 ## The app can show "Off/Single Source" when the monitor never actually left PBP
 

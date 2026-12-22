@@ -9,7 +9,7 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
-Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
+Based on measurements from a real G95NC (firmware 1009.2, Windows & Linux); details in
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ### Added
@@ -50,8 +50,9 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
 - Error messages after a failed action stay until closed (they disappeared after 6s), and they
   and the debug panel's raw VCP values can be selected and copied (the debug panel has a Copy
   button).
-- 3-way layouts showed no status at all (their pane-source readback was treated as garbage). They
-  now show the layout and pane 3's input; panes 1-2 show "Not reported" (not decodable yet).
+- 3-way PBP status detection failed to connect or omitted panes: decode the verified 16-bit packed
+  `0xE3` format (`bit 15 = 1`, three 5-bit `SourceCode.e3Code` fields left-to-right) so all three
+  panes are reported and confirmed properly.
 - Windows: the app could pick a monitor that isn't the G95NC (it fell back to the first monitor).
   It now only uses a Samsung monitor that answers with a PBP status, preferring the connection
   that answers most reliably when the G95NC is connected by two cables.

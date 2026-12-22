@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class DdcStatusReaderTest {
 
@@ -65,25 +66,63 @@ class DdcStatusReaderTest {
 
     @Test
     fun testPbp3Way_mapsRawE2CodesToLayout() = runTest {
+        // Real hardware capture (Linux/ddcutil, firmware 1009.2):
+        // E2 = 0x3907 (equal 3-way), E3 = 0xC022 (DP | HDMI2 | HDMI3)
+        val statusEqual = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x3907
+                "E3" -> 0xC022
+                "E8" -> 0
+                else -> null
+            }
+        }
+        assertEquals(Layout.PBP_3_SQUARE_CENTER, statusEqual?.layout)
+        assertEquals(SourceCode.DP, statusEqual?.paneSources?.get(PaneChannel.PANE_1))
+        assertEquals(SourceCode.HDMI2, statusEqual?.paneSources?.get(PaneChannel.PANE_2))
+        assertEquals(SourceCode.HDMI3, statusEqual?.paneSources?.get(PaneChannel.PANE_3))
+
+        // Real hardware capture reported in PR #11 (Windows/DXVA2, firmware 1009.2):
+        // E3 = 0x8602 (HDMI2 | DP | HDMI3)
         val statusLeft = DdcStatusReader.readStatus(fastConfig) { vcp ->
             when (vcp) {
                 "E2" -> 0x3909
-                "E3" -> 0x0002 // left=HDMI1, right=HDMI3
+                "E3" -> 0x8602
                 "E8" -> 0
                 else -> null
             }
         }
         assertEquals(Layout.PBP_3_50_25_25, statusLeft?.layout)
+        assertEquals(SourceCode.HDMI2, statusLeft?.paneSources?.get(PaneChannel.PANE_1))
+        assertEquals(SourceCode.DP, statusLeft?.paneSources?.get(PaneChannel.PANE_2))
+        assertEquals(SourceCode.HDMI3, statusLeft?.paneSources?.get(PaneChannel.PANE_3))
 
+        // Real hardware capture (Linux/ddcutil, firmware 1009.2):
+        // E3 = 0xC020 (DP | HDMI2 | HDMI1)
         val statusMiddle = DdcStatusReader.readStatus(fastConfig) { vcp ->
             when (vcp) {
                 "E2" -> 0x390b
-                "E3" -> 0x0010 // left=HDMI1, right=DP
+                "E3" -> 0xC020
                 "E8" -> 0
                 else -> null
             }
         }
         assertEquals(Layout.PBP_3_25_50_25, statusMiddle?.layout)
+        assertEquals(SourceCode.DP, statusMiddle?.paneSources?.get(PaneChannel.PANE_1))
+        assertEquals(SourceCode.HDMI2, statusMiddle?.paneSources?.get(PaneChannel.PANE_2))
+        assertEquals(SourceCode.HDMI1, statusMiddle?.paneSources?.get(PaneChannel.PANE_3))
+
+        val statusRight = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x390d
+                "E3" -> 0x8002 // HDMI1 | HDMI1 | HDMI3
+                "E8" -> 0
+                else -> null
+            }
+        }
+        assertEquals(Layout.PBP_3_25_25_50, statusRight?.layout)
+        assertEquals(SourceCode.HDMI1, statusRight?.paneSources?.get(PaneChannel.PANE_1))
+        assertEquals(SourceCode.HDMI1, statusRight?.paneSources?.get(PaneChannel.PANE_2))
+        assertEquals(SourceCode.HDMI3, statusRight?.paneSources?.get(PaneChannel.PANE_3))
 
         val statusPip = DdcStatusReader.readStatus(fastConfig) { vcp ->
             when (vcp) {
@@ -94,6 +133,71 @@ class DdcStatusReaderTest {
             }
         }
         assertEquals(Layout.PIP, statusPip?.layout)
+    }
+
+    @Test
+    fun testPbp3Way_decodesAllSourceCodesInEveryPaneSlot() {
+        for (p1 in SourceCode.entries) {
+            for (p2 in SourceCode.entries) {
+                for (p3 in SourceCode.entries) {
+                    val packed = 0x8000 or (p1.e3Code shl 10) or (p2.e3Code shl 5) or p3.e3Code
+                    val decoded = DdcStatusReader.decodePanesFromE3(Layout.PBP_3_SQUARE_CENTER, packed)
+                    assertEquals(
+                        mapOf(
+                            PaneChannel.PANE_1 to p1,
+                            PaneChannel.PANE_2 to p2,
+                            PaneChannel.PANE_3 to p3
+                        ),
+                        decoded
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun testPbp3Way_garbageOrNon3WayE3_retriesUntilValidPackedValue() = runTest {
+        val e3Sequence = listOf(0x0001, 0x3907, 0x801F, 0xC022)
+        var e3Calls = 0
+        val status = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x3907
+                "E3" -> e3Sequence[e3Calls++]
+                "E8" -> 0
+                else -> null
+            }
+        }
+
+        assertEquals(4, e3Calls)
+        assertEquals(Layout.PBP_3_SQUARE_CENTER, status?.layout)
+        assertEquals(SourceCode.DP, status?.paneSources?.get(PaneChannel.PANE_1))
+        assertEquals(SourceCode.HDMI2, status?.paneSources?.get(PaneChannel.PANE_2))
+        assertEquals(SourceCode.HDMI3, status?.paneSources?.get(PaneChannel.PANE_3))
+    }
+
+    @Test
+    fun testPbp3Way_presetMatchesDecodedStatus() = runTest {
+        val status = DdcStatusReader.readStatus(fastConfig) { vcp ->
+            when (vcp) {
+                "E2" -> 0x3907
+                "E3" -> 0xC022
+                "E8" -> 0x00
+                else -> null
+            }
+        }
+        val preset = Preset(
+            id = "work",
+            name = "Work",
+            layout = Layout.PBP_3_SQUARE_CENTER,
+            paneSources = mapOf(
+                PaneChannel.PANE_1 to SourceCode.DP,
+                PaneChannel.PANE_2 to SourceCode.HDMI2,
+                PaneChannel.PANE_3 to SourceCode.HDMI3
+            ),
+            audioSource = 0x00
+        )
+
+        assertTrue(status != null && preset.matchesStatus(status))
     }
 
     @Test

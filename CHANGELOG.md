@@ -9,6 +9,11 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Fixed
+- 3-way PBP status detection failed to connect or omitted the third pane: decode the verified
+  16-bit packed `0xE3` format (`bit 15 = 1`, three 5-bit `SourceCode.e3Code` fields left-to-right)
+  and map `0xE2 = 0x3907` to `Layout.PBP_3_SQUARE_CENTER`.
+
 ## [1.1.1] - 2026-11-16
 
 ### Fixed

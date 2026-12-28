@@ -26,6 +26,7 @@ class BetterDisplayCliController(
 
     private suspend fun getMonitorTagId(forceRefresh: Boolean = false): String? {
         if (!forceRefresh && cachedTagId != null) return cachedTagId
+        if (forceRefresh) cachedTagId = null
 
         return try {
             val output = commandRunner.run(listOf(exePath, "get", "--identifiers"))
@@ -49,15 +50,19 @@ class BetterDisplayCliController(
         val tagId = getMonitorTagId() ?: return null
         return try {
             val output = commandRunner.run(listOf(exePath, "get", "--tagID=$tagId", "--feature=ddcAlt", "--vcp=$vcp"))
+            parseVcpOutput(output)?.let { return it }
 
-            val vcpInt = parseVcpOutput(output)
-            if (vcpInt == null && (!output.any { it.isDigit() } || output.contains("Error", ignoreCase = true) || output.contains("timed out", ignoreCase = true))) {
-                delay(500)
-                // Retrying without refreshing identifiers to avoid hanging the IPC queue
-                val retryOutput = commandRunner.run(listOf(exePath, "get", "--tagID=$tagId", "--feature=ddcAlt", "--vcp=$vcp"))
-                return parseVcpOutput(retryOutput)
-            }
-            return vcpInt
+            // Transient DDC hiccup: retry once on the same tag without touching --identifiers.
+            delay(500)
+            val retryOutput = commandRunner.run(listOf(exePath, "get", "--tagID=$tagId", "--feature=ddcAlt", "--vcp=$vcp"))
+            parseVcpOutput(retryOutput)?.let { return it }
+
+            // Still failing: a layout switch changes the G95NC's EDID product ID, causing macOS /
+            // BetterDisplay to assign a new tagID. Re-discover and retry once if the tag changed.
+            val refreshedTagId = getMonitorTagId(forceRefresh = true) ?: return null
+            if (refreshedTagId == tagId) return null
+            val refreshedOutput = commandRunner.run(listOf(exePath, "get", "--tagID=$refreshedTagId", "--feature=ddcAlt", "--vcp=$vcp"))
+            parseVcpOutput(refreshedOutput)
         } catch (e: Exception) {
             LastControllerError.record(e)
             null
@@ -85,10 +90,26 @@ class BetterDisplayCliController(
         }
     }
 
+    private fun isCliFailure(output: String): Boolean =
+        output.contains("Failed", ignoreCase = true) || output.contains("Error", ignoreCase = true)
+
     private suspend fun setVcpValue(vcp: String, value: String): Boolean {
         val tagId = getMonitorTagId() ?: return false
         return try {
-            commandRunner.run(listOf(exePath, "set", "--tagID=$tagId", "--feature=ddcAlt", "--vcp=$vcp", "--value=$value"))
+            val output = commandRunner.run(listOf(exePath, "set", "--tagID=$tagId", "--feature=ddcAlt", "--vcp=$vcp", "--value=$value"))
+            if (isCliFailure(output)) {
+                val refreshedTagId = getMonitorTagId(forceRefresh = true)
+                if (refreshedTagId != null && refreshedTagId != tagId) {
+                    val retryOutput = commandRunner.run(listOf(exePath, "set", "--tagID=$refreshedTagId", "--feature=ddcAlt", "--vcp=$vcp", "--value=$value"))
+                    if (isCliFailure(retryOutput)) {
+                        LastControllerError.record(RuntimeException(retryOutput))
+                        return false
+                    }
+                } else {
+                    LastControllerError.record(RuntimeException(output))
+                    return false
+                }
+            }
             delay(1500) // Hardware delay after write to clear DDC buffer
             true
         } catch (e: Exception) {
@@ -113,13 +134,19 @@ class BetterDisplayCliController(
     override suspend fun getRawVcp(vcp: String): Int? = getVcpValue("0x$vcp")
 
     override suspend fun setLayout(layout: Layout): Boolean {
-        return LayoutWriter.setLayout(
-            layout,
-            // Fixed waits, no readback polling: untested on real macOS hardware (see LayoutWriter).
-            LayoutWriter.Fixed(),
-            write = { code -> setVcpValue("0xE2", "0x" + code.toString(16).padStart(2, '0')) },
-            readE2 = { getVcpValue("0xE2") }
-        )
+        return try {
+            LayoutWriter.setLayout(
+                layout,
+                // Fixed waits, no readback polling: untested on real macOS hardware (see LayoutWriter).
+                LayoutWriter.Fixed(),
+                write = { code -> setVcpValue("0xE2", "0x" + code.toString(16).padStart(2, '0')) },
+                readE2 = { getVcpValue("0xE2") }
+            )
+        } finally {
+            // Switching layouts changes the G95NC's EDID product ID, causing macOS / BetterDisplay
+            // to assign a new tagID; force re-discovery on the next read or write.
+            cachedTagId = null
+        }
     }
 
     override suspend fun setMainSource(sourceCode: SourceCode): Boolean {

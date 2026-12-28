@@ -47,9 +47,18 @@ object LayoutWriter {
     data class Fixed(
         /** After a write while Off, before `0x01`. The readback followed within ~0.6s on Windows. */
         val afterRememberMs: Long = 1_000,
+        /** Initial pause after a mode switch during PiP exit before checking E2, to avoid
+         * unnecessary DDC traffic while the monitor/OS is still switching. */
+        val initialSwitchWaitMs: Long = 3_000,
+        /** Poll interval when confirming each stage of a multi-step PiP exit. */
+        val stagePollMs: Long = 1_500,
+        /** Max wait for each stage of a multi-step PiP exit (after [initialSwitchWaitMs]). */
+        val stageTimeoutMs: Long = 15_000,
         /** Between attempts to read the current state when the first read fails. */
         val rereadDelayMs: Long = 500,
-        val rereadAttempts: Int = 2
+        val rereadAttempts: Int = 2,
+        /** Monotonic clock in ms; see [Polling]. */
+        val nowMs: () -> Long = Polling.monotonicMs
     ) : Timing
 
     private val PIP_INDEX = checkNotNull(Layout.PIP.statusIndex)
@@ -98,17 +107,10 @@ object LayoutWriter {
 
         if (state.layoutIndex == PIP_INDEX && layout != Layout.PIP) {
             // PiP (on, or off but remembered) ignores layout writes; `0x02` switches back to PBP.
-            if (timing !is Confirm) {
-                // Measured on Windows only; Linux/macOS timing for this route is untested.
-                LastControllerError.record(
-                    RuntimeException(
-                        "Leaving PiP from the app is only supported on Windows so far. Switch to " +
-                            "${layout.description} with the monitor's own menu."
-                    )
-                )
-                return false
+            return when (timing) {
+                is Confirm -> leavePip(layout, state.on, timing, send, readE2, isTarget)
+                is Fixed -> leavePipFixed(layout, state.on, timing, send, readE2, isTarget)
             }
-            return leavePip(layout, state.on, timing, send, readE2, isTarget)
         }
 
         if (state.on) {
@@ -217,6 +219,92 @@ object LayoutWriter {
         if (now != null && isTarget(now)) return true
         if (!send(layout.code)) return false
         return confirm(timing, layout, readE2, isTarget)
+    }
+
+    /**
+     * PiP -> another layout on Linux/macOS ([Fixed]): uses the same command sequence as [leavePip],
+     * confirming each mode switch with gentle polling ([waitForStage]) so macOS/Linux display
+     * re-enumeration finishes before the next command is sent, and retrying once if a write is
+     * missed while the monitor is still settling.
+     */
+    private suspend fun leavePipFixed(
+        layout: Layout,
+        isOn: Boolean,
+        timing: Fixed,
+        send: suspend (Int) -> Boolean,
+        readE2: suspend () -> Int?,
+        isTarget: (DdcStatusReader.E2Status) -> Boolean
+    ): Boolean {
+        if (!isOn) {
+            if (!send(PBP_ON)) return false
+            val turnedOn = waitForStage(timing, readE2) { it.on }
+                ?: return fail("The monitor didn't turn on (needed to leave PiP for ${layout.description})", readE2())
+            if (turnedOn.layoutIndex != PIP_INDEX) {
+                if (isTarget(turnedOn)) return true
+                return finishTargetFromPbpFixed(layout, turnedOn, timing, send, readE2, isTarget)
+            }
+        }
+
+        if (!send(PBP_MODE)) return false
+        var leftPip = waitForStage(timing, readE2) { it.on && it.layoutIndex != PIP_INDEX }
+        if (leftPip == null) {
+            // Monitor may still have been finishing turning on and missed the first 0x02: retry once.
+            val current = readE2()?.let { DdcStatusReader.decodeE2(it) }
+            if (current != null && current.on && current.layoutIndex == PIP_INDEX) {
+                if (!send(PBP_MODE)) return false
+                leftPip = waitForStage(timing, readE2) { it.on && it.layoutIndex != PIP_INDEX }
+            }
+        }
+        if (leftPip == null) {
+            return fail("The monitor didn't leave PiP (needed to switch to ${layout.description})", readE2())
+        }
+        if (isTarget(leftPip)) return true
+        return finishTargetFromPbpFixed(layout, leftPip, timing, send, readE2, isTarget)
+    }
+
+    private suspend fun finishTargetFromPbpFixed(
+        layout: Layout,
+        previousPbp: DdcStatusReader.E2Status,
+        timing: Fixed,
+        send: suspend (Int) -> Boolean,
+        readE2: suspend () -> Int?,
+        isTarget: (DdcStatusReader.E2Status) -> Boolean
+    ): Boolean {
+        if (!send(layout.code)) return false
+        if (waitForStage(timing, readE2, isTarget) != null) return true
+        // If still on the previous PBP layout (monitor missed the write right after leaving PiP), retry once.
+        val current = readE2()?.let { DdcStatusReader.decodeE2(it) }
+        if (current != null && current.on && current.layoutIndex == previousPbp.layoutIndex) {
+            if (!send(layout.code)) return false
+            if (waitForStage(timing, readE2, isTarget) != null) return true
+        }
+        return fail("The monitor didn't switch to ${layout.description}", readE2())
+    }
+
+    /** Waits [Fixed.initialSwitchWaitMs], then gently polls E2 every [Fixed.stagePollMs] until
+     * [done] holds for two decoded reads in a row. Returns the confirmed status, or null on timeout. */
+    private suspend fun waitForStage(
+        timing: Fixed,
+        readE2: suspend () -> Int?,
+        done: (DdcStatusReader.E2Status) -> Boolean
+    ): DdcStatusReader.E2Status? {
+        delay(timing.initialSwitchWaitMs)
+        var confirmed: DdcStatusReader.E2Status? = null
+        val ok = Polling.until(
+            pollMs = timing.stagePollMs,
+            timeoutMs = timing.stageTimeoutMs,
+            nowMs = timing.nowMs,
+            read = { readE2()?.let { DdcStatusReader.decodeE2(it) } },
+            hitsNeeded = 2
+        ) { status ->
+            if (done(status)) {
+                confirmed = status
+                true
+            } else {
+                false
+            }
+        }
+        return if (ok) confirmed else null
     }
 
     /** One write. With [Confirm], a write the transport rejects is retried for up to

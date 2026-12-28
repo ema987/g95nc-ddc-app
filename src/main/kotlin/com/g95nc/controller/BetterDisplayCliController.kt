@@ -137,9 +137,15 @@ class BetterDisplayCliController(
         return try {
             LayoutWriter.setLayout(
                 layout,
-                // Fixed waits, no readback polling: untested on real macOS hardware (see LayoutWriter).
+                // Fixed waits, no continuous readback polling (see LayoutWriter).
                 LayoutWriter.Fixed(),
-                write = { code -> setVcpValue("0xE2", "0x" + code.toString(16).padStart(2, '0')) },
+                write = { code ->
+                    val ok = setVcpValue("0xE2", "0x" + code.toString(16).padStart(2, '0'))
+                    // Any E2 mode switch can change the G95NC's EDID / BetterDisplay tagID before
+                    // the next read or write in a multi-step sequence (e.g. leaving PiP).
+                    cachedTagId = null
+                    ok
+                },
                 readE2 = { getVcpValue("0xE2") }
             )
         } finally {

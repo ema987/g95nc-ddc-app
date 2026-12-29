@@ -482,11 +482,15 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
     }
     var isSettingsOpen by remember { mutableStateOf(false) }
     var isDashboardOpen by remember { mutableStateOf(!startInBackground) }
+    // Set when the dashboard was closed (close to tray off) during a change or the safety
+    // countdown: the app quits once both are over (see dashboardCloseAction), unless the user
+    // reopens the dashboard or turns close-to-tray back on in the meantime.
+    var quitWhenIdle by remember { mutableStateOf(false) }
     // Bumped on every request to show a window, even one that's already open (where flipping
     // isXOpen to true changes nothing) - bringToFrontOnOpen() keys on these to bring it forward.
     var dashboardRequests by remember { mutableStateOf(0) }
     var settingsRequests by remember { mutableStateOf(0) }
-    fun openDashboard() { isDashboardOpen = true; dashboardRequests++ }
+    fun openDashboard() { quitWhenIdle = false; isDashboardOpen = true; dashboardRequests++ }
     fun openSettings() { isSettingsOpen = true; settingsRequests++ }
 
     // Opening the app again while it runs shows the dashboard instead of "Already running" (see
@@ -507,9 +511,6 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
     // A write that reported failure even though a subsequent status read still succeeded (so
     // recoveryExhausted never fires) would otherwise be completely silent - see Dashboard's banner.
     var actionFailureMessage by remember { mutableStateOf<String?>(null) }
-    // Set when the dashboard was closed (close to tray off) during a change or the safety
-    // countdown: the app quits once both are over (see dashboardCloseAction).
-    var quitWhenIdle by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val trayState = rememberTrayState()
@@ -844,6 +845,7 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
                         config = config,
                         onSave = { newConfig ->
                             ConfigManager.updateConfig(newConfig)
+                            if (newConfig.closeToTray) quitWhenIdle = false
                             controller = MonitorController.create(newConfig)
                             isSettingsOpen = false
                         },

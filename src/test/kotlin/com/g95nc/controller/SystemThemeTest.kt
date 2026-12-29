@@ -10,6 +10,9 @@ import kotlin.test.assertTrue
 
 class SystemThemeTest {
 
+    // Isolated non-existent path so Linux tests never read the host machine's ~/.config/kdeglobals.
+    private val missingKdeGlobals = File(System.getProperty("java.io.tmpdir"), "g95nc-test-missing-kdeglobals")
+
     @Test
     fun testMac_appleInterfaceStyleDark_isDark() = runTest {
         val runner = FakeCommandRunner { "Dark" }
@@ -39,19 +42,19 @@ class SystemThemeTest {
     @Test
     fun testLinux_preferDarkColorScheme_isDark() = runTest {
         val runner = FakeCommandRunner { "'prefer-dark'" }
-        assertTrue(SystemTheme.isDark(runner, Platform.LINUX))
+        assertTrue(SystemTheme.isDark(runner, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test
     fun testLinux_defaultColorScheme_isLight() = runTest {
         val runner = FakeCommandRunner { "'default'" }
-        assertFalse(SystemTheme.isDark(runner, Platform.LINUX))
+        assertFalse(SystemTheme.isDark(runner, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test
     fun testDetectionThrows_fallsBackToDark() = runTest {
         val runner = FakeCommandRunner { throw RuntimeException("command not found") }
-        assertTrue(SystemTheme.isDark(runner, Platform.LINUX))
+        assertTrue(SystemTheme.isDark(runner, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test
@@ -68,8 +71,8 @@ class SystemThemeTest {
 
     @Test
     fun testTrayDark_linuxFollowsSystemTheme() = runTest {
-        assertTrue(SystemTheme.isTrayDark(FakeCommandRunner { "'prefer-dark'" }, Platform.LINUX))
-        assertFalse(SystemTheme.isTrayDark(FakeCommandRunner { "'default'" }, Platform.LINUX))
+        assertTrue(SystemTheme.isTrayDark(FakeCommandRunner { "'prefer-dark'" }, Platform.LINUX, missingKdeGlobals))
+        assertFalse(SystemTheme.isTrayDark(FakeCommandRunner { "'default'" }, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test
@@ -77,7 +80,7 @@ class SystemThemeTest {
         val runner = FakeCommandRunner { cmd ->
             if (cmd.contains("gtk-theme")) "'Yaru-dark'" else "'default'"
         }
-        assertTrue(SystemTheme.isDark(runner, Platform.LINUX))
+        assertTrue(SystemTheme.isDark(runner, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test
@@ -101,8 +104,8 @@ class SystemThemeTest {
         val lightRunner = FakeCommandRunner { cmd ->
             if (cmd.contains("gdbus")) "(<uint32 2>,)" else ""
         }
-        assertTrue(SystemTheme.isTrayDark(darkRunner, Platform.LINUX))
-        assertFalse(SystemTheme.isTrayDark(lightRunner, Platform.LINUX))
+        assertTrue(SystemTheme.isTrayDark(darkRunner, Platform.LINUX, missingKdeGlobals))
+        assertFalse(SystemTheme.isTrayDark(lightRunner, Platform.LINUX, missingKdeGlobals))
     }
 
     @Test

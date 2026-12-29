@@ -45,19 +45,9 @@ fun sourceIcon(source: SourceCode): ImageVector = when (source) {
     SourceCode.DP -> Icons.Default.Cable
 }
 
-/** Roughly how wide each pane is relative to its neighbors, for the schematic only - not a
- * precise physical measurement, just enough to make "large-left" read as large-left. */
-private val layoutPaneWeights: Map<Layout, List<Float>> = mapOf(
-    Layout.PBP_2_LARGE_LEFT to listOf(2f, 1f),
-    Layout.PBP_2_50_50 to listOf(1f, 1f),
-    Layout.PBP_2_21_9_LEFT to listOf(1.4f, 1f),
-    Layout.PBP_2_UNEVEN to listOf(1.3f, 1f),
-    Layout.PBP_2_LAST to listOf(1f, 1f),
-    Layout.PBP_3_SQUARE_CENTER to listOf(1f, 1f, 1f),
-    Layout.PBP_3_50_25_25 to listOf(2f, 1f, 1f),
-    Layout.PBP_3_25_50_25 to listOf(1f, 2f, 1f),
-    Layout.PBP_3_25_25_50 to listOf(1f, 1f, 2f)
-)
+/** How wide each pane is relative to its neighbors, from the layout's real pixel widths. */
+private fun paneWeights(layout: Layout?, count: Int): List<Float> =
+    layout?.paneWidths?.takeIf { it.size == count }?.map { it.toFloat() } ?: List(count) { 1f }
 
 /** The live picture of how the screen is currently split - the anchor of the whole dashboard.
  * Each pane is clickable to change its routed source directly, instead of a separate list of
@@ -166,8 +156,8 @@ private fun LayoutDiagramContent(
                 )
             }
 
-            layout.name.startsWith("PBP_3") -> {
-                val weights = layoutPaneWeights[layout] ?: listOf(1f, 1f, 1f)
+            layout.group == LayoutGroup.THREE_WAY -> {
+                val weights = paneWeights(layout, 3)
                 val channels = listOf(PaneChannel.PANE_1, PaneChannel.PANE_2, PaneChannel.PANE_3)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     channels.forEachIndexed { i, channel ->
@@ -176,14 +166,15 @@ private fun LayoutDiagramContent(
                             onSelect = onSelectSource?.let { cb -> { cb(channel, it) } },
                             isAudioSource = showAudioBadge && audioSource == channel.channel,
                             onSetAudio = if (audioSelectable) ({ onSetAudio!!(channel) }) else null,
-                            modifier = Modifier.weight(weights[i]).fillMaxHeight()
+                            modifier = Modifier.weight(weights[i]).fillMaxHeight(),
+                            missingText = if (channel in DdcStatusReader.unreportedPanes(layout)) "Not reported" else "No signal"
                         )
                     }
                 }
             }
 
             else -> {
-                val weights = layoutPaneWeights[layout] ?: listOf(1f, 1f)
+                val weights = paneWeights(layout, 2)
                 val channels = listOf(PaneChannel.PANE_1, PaneChannel.PANE_2)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     channels.forEachIndexed { i, channel ->
@@ -209,6 +200,8 @@ private fun PaneCell(
     isBusy: Boolean,
     onSelect: ((SourceCode) -> Unit)?,
     modifier: Modifier,
+    /** Shown when [source] is null. */
+    missingText: String = "No signal",
     isAudioSource: Boolean = false,
     onSetAudio: (() -> Unit)? = null,
     emphasized: Boolean = false
@@ -253,7 +246,7 @@ private fun PaneCell(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                source?.description ?: "No signal",
+                source?.description ?: missingText,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -330,10 +323,10 @@ fun LayoutGlyph(layout: Layout, modifier: Modifier = Modifier) {
         return
     }
 
-    val weights = when {
-        layout == Layout.OFF -> listOf(1f)
-        layout.name.startsWith("PBP_3") -> layoutPaneWeights[layout] ?: listOf(1f, 1f, 1f)
-        else -> layoutPaneWeights[layout] ?: listOf(1f, 1f)
+    val weights = when (layout.group) {
+        LayoutGroup.OFF -> listOf(1f)
+        LayoutGroup.THREE_WAY -> paneWeights(layout, 3)
+        else -> paneWeights(layout, 2)
     }
     Row(modifier.width(28.dp).height(14.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
         weights.forEach { w ->
@@ -416,8 +409,8 @@ fun PresetThumbnail(preset: Preset, modifier: Modifier = Modifier) {
                 )
             }
 
-            layout.name.startsWith("PBP_3") -> {
-                val weights = layoutPaneWeights[layout] ?: listOf(1f, 1f, 1f)
+            layout.group == LayoutGroup.THREE_WAY -> {
+                val weights = paneWeights(layout, 3)
                 val channels = listOf(PaneChannel.PANE_1, PaneChannel.PANE_2, PaneChannel.PANE_3)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     channels.forEachIndexed { i, channel ->
@@ -430,7 +423,7 @@ fun PresetThumbnail(preset: Preset, modifier: Modifier = Modifier) {
                 ThumbnailCell(sources[PaneChannel.PANE_1], Modifier.fillMaxSize())
 
             else -> {
-                val weights = layoutPaneWeights[layout] ?: listOf(1f, 1f)
+                val weights = paneWeights(layout, 2)
                 val channels = listOf(PaneChannel.PANE_1, PaneChannel.PANE_2)
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     channels.forEachIndexed { i, channel ->

@@ -6,6 +6,13 @@ block ordinary use of the app - each entry explains why it hasn't just been "fix
 what real-hardware data would be needed to do so safely rather than by guessing. The app's own
 Settings has a debug mode (see the README) that can help gather that data.
 
+## How the monitor works
+
+The measured protocol (E2 state bits and write codes, what each write does in each state, E3
+formats, timing, identifying the monitor on Windows, black screens on mode switches) is written up
+in [docs/PROTOCOL.md](docs/PROTOCOL.md). This file keeps the open questions and the app-specific
+history.
+
 ## HDMI 3 input switching is confirmed working
 
 The [g95nc-ddc protocol notes](https://github.com/mwd102/g95nc-ddc/blob/main/docs/protocol.md)
@@ -14,59 +21,18 @@ monitor (2026-09-06) confirmed it switches correctly, so this app's own code tre
 normal, confirmed input rather than a tentative one. (The protocol repo itself is left as-is; this
 just documents that our usage of it is verified.)
 
-## 3-way PBP layouts never get a third pane's status (needs real-hardware data to fix)
+## 3-way PBP: panes 1 and 2 still can't be read back
 
-`DdcStatusReader.readStatus()` (see the `KNOWN GAP` comment in that file) decodes VCP `0xE3`'s
-16-bit readback into exactly two byte values - a high byte and a low byte - and maps them to
-`PaneChannel.PANE_1`/`PANE_2`. That's everything a 2-way split needs, but a 3-way split
-(`PBP_3_*` layouts) has a third pane whose source is never read at all: `PaneChannel.PANE_3` is
-simply absent from `MonitorStatus.paneSources` for every 3-way layout today. Visible effects:
-- The rightmost pane in the layout diagram/preset thumbnails always shows "No signal" in 3-way,
-  regardless of what's actually plugged in.
-- `Preset.matchesStatus()` can never return true for a 3-way preset (it compares the full
-  `paneSources` map), so the "Active" badge never lights up for one.
-- Applying a 3-way preset writes all 3 panes via `setSource()`, but the safety-countdown revert
-  and "Save Current as Preset" only ever capture 2 of the 3 panes back.
+Partly resolved (see [docs/PROTOCOL.md](docs/PROTOCOL.md)). In 3-way, `DdcStatusReader.panesFromE3()` reports pane
+3 from E3's low byte, and the dashboard shows panes 1-2 as "Not reported". `Preset.matchesStatus()`
+treats panes 1-2 as matching in 3-way, so a 3-way preset's "Active" badge depends on the layout and
+pane 3 only. Previously the whole 3-way status read failed, because `0x86` isn't a valid source code.
 
-**Why this hasn't just been "fixed" outright:** the [g95nc-ddc protocol notes](https://github.com/mwd102/g95nc-ddc/blob/main/docs/protocol.md)
-only vaguely describe the 3-way `E3` readback - "high byte `0xc0` in 3PBP, `0x10` in 2-way; the
-low bytes encode current pane sources" - with no exact bit layout. A single VCP read is 16 bits;
-if the high byte really is a fixed mode flag in both cases, only 8 bits are left to encode
-*three* independent pane sources, which doesn't obviously fit the write-side source codes
-(`HDMI1=0x00, HDMI2=0x01, HDMI3=0x02, DP=0x10`) as-is. Guessing a bit layout and shipping it would
-risk being confidently wrong (or, worse, making 3-way status resolution retry-until-timeout
-instead of just missing one pane) - this project's own convention (established the hard way, more
-than once during development - see the E8 audio masking fix) is to verify protocol behavior against the
-real monitor rather than guess it.
-
-**What's needed to actually fix this** (requires the real monitor, so it's parked for now):
-1. **Sanity-check the current 2-way decode first.** It's *possible* pane 1's decode has been
-   silently wrong this whole time and we haven't noticed because it happened to always be
-   DisplayPort - `SourceCode.DP.e3Code` is `0x10`, the exact value the protocol notes claim is a
-   fixed 2-way mode flag. Test: in a 2-way layout, use the app's own pane-click picker to set the
-   *left* pane to something other than DisplayPort (e.g. HDMI1), then check whether the diagram's
-   label actually updates. If it does, the current high-byte/low-byte decode is confirmed fine for
-   2-way and this concern can be dropped; if it doesn't, this is a second, more serious bug beyond
-   the missing third pane.
-2. **Capture a raw 3-way `E3` reading.** Switch to any `PBP_3_*` layout via the Change Layout
-   picker, then get the raw value `getvcp E3` (or the `betterdisplaycli`/DXVA2 equivalent) returns.
-   The easiest way to get this without manually reconstructing the app's own bus/tag discovery: add
-   a temporary debug `println` right after `readVcp("E3")` in `DdcStatusReader.kt`'s 3-way branch,
-   run via `./gradlew run` from a terminal so the value prints there, switch layouts, and read it
-   off. Repeat with a couple of different real per-pane source combinations (change one pane at a
-   time, ideally via the monitor's own OSD/remote so the app's own `setSource()` isn't the only
-   thing you're testing) to see how the raw value moves as sources change - that's the actual key
-   to reverse-engineering the bit layout.
-3. **Cross-check against what the E8 investigation already taught us**: E8 (audio, a documented
-   single-byte/3-option feature) turned out to carry an undocumented non-zero high byte on real
-   hardware (observed `0x1002`, i.e. only the low byte was the real value) - direct evidence this
-   monitor's firmware puts non-obvious bytes in VCP readbacks beyond what the docs describe. It's
-   plausible 3-way's "extra" pane isn't packed at a byte boundary at all (e.g. a different,
-   read-side-only encoding than the write-side source codes) - only real captured values across a
-   few combinations can settle this safely.
-4. Once the real layout is known: update the E3 decode block in `DdcStatusReader.kt` to populate
-   `PaneChannel.PANE_3` (and fix panes 1/2 too if step 1 finds a problem), and add regression tests
-   to `DdcStatusReaderTest.kt` using the real captured values as fixtures.
+Still open: the high byte's format (one data point: `0x86` with pane 1 = HDMI 2, pane 2 = DP;
+upstream reported `0xc0` for a different, unrecorded combination). What's needed: E3 readings in
+3-way while changing pane 1 or pane 2 one at a time, ideally using inputs that aren't the test
+PC's own displays. Until then, applying a 3-way preset always writes panes 1-2, since there's no
+readback to show they already match.
 
 ## The app can show "Off/Single Source" when the monitor never actually left PBP
 
@@ -97,31 +63,14 @@ apart reliably.
 
 ### Original finding: the monitor can drop out of PBP entirely, and won't necessarily accept the "50/50" write back
 
-What's notable: **explicitly writing `Layout.PBP_2_50_50` (`0xE2 = 0x03`) to recover from an
-Off/Single Source state appeared not to work, twice, in two separate app sessions** - the write
-completed without error, but the monitor's readback stayed on Off/Single Source. Manually selecting
-**`Layout.PBP_2_LAST` (`0xE2 = 0x01`, "PBP 2-way (last split)")** instead appeared to work
-immediately, no power cycle or physical monitor control needed.
+**Explained (2026-11-30).** Writing `0x03` (50/50) while the monitor is in single source doesn't
+fail randomly: while off, any layout write only changes the remembered layout, and `0x01` is what
+turns PBP on (see [docs/PROTOCOL.md](docs/PROTOCOL.md)). That's why `PBP_2_LAST` (`0x01`) "worked" and `0x03`
+didn't. `LayoutWriter` now writes the layout and then `0x01`.
 
-This suggested recovering *into* a 2-way PBP state from Off/Single Source might need the generic
-"just turn PBP back on" command (`0x01`) rather than a specific split-ratio command (`0x03` etc.) -
-possibly because the monitor's PBP subsystem needs to be "kickstarted" via the simpler command
-before it'll accept a more specific one. Not yet confirmed:
-- Whether `0x03` fails specifically *from* Off/Single Source, or more generally - or whether it
-  never actually failed, and the readback was just stale (see above).
-- Whether other specific-ratio codes (`0x02`, `0x04`, `0x05`, and the 3-way codes) have the same
-  problem, or just `0x03`.
-- Whether this is state-dependent (e.g. only right after an unplanned drop to Off/Single Source,
-  not from a normal, deliberate switch to Off/Single Source).
-- What actually *causes* a genuine unplanned drop to Off/Single Source in the first place - the
-  observed occurrences happened during a heavy, unrelated background disk I/O load (a large file
-  copy), which may or may not be a contributing factor to general DDC/CI bus instability on this
-  monitor.
-
-No code change has been made for the write-recovery side of this yet - it needs more real-hardware
-data (ideally gathered once the read-side false-positive above is actually ruled out) before a safe
-fix (e.g. "prefer `PBP_2_LAST` when recovering from Off/Single Source") can be justified rather than
-guessed.
+Still unexplained: what causes a genuine, unplanned drop to single source. The observed
+occurrences happened during heavy unrelated disk I/O; the black screens on mode switches described
+in [docs/PROTOCOL.md](docs/PROTOCOL.md) may be related.
 
 ## The DDC/CI channel itself can degrade under sustained heavy use, independent of any app code
 
@@ -154,30 +103,33 @@ tries, further automated retries are unlikely to help and just add more traffic 
 struggling channel; a `BetterDisplay.app` restart or monitor power-cycle is the next thing to try,
 not more software-side polling.
 
-## Undecoded VCP codes seen on the wire, never implemented
+## Undecoded vendor VCP codes
 
-The original reverse-engineering session (`windows/frida_vcp_trace.py` in the
-[g95nc-ddc](https://github.com/mwd102/g95nc-ddc) repo) traced six VCP codes beyond the three this
-app actually uses (`0xE2` layout, `0xE3` pane sources, `0xE8` audio): **`0xED`, `0xEF`, `0xF1`,
-`0xF8`, `0xF9`, `0xFA`**. None of these were ever decoded - what they control, or how their values
-map to anything user-visible, is unknown. They're deliberately not implemented here (guessing a
-meaning and shipping it risks silently doing the wrong thing to the monitor), but they're
-documented so a future session can revisit and reverse-engineer them.
+A full read-only scan of `E0`-`FF` on a real G95NC (2026-11-30) found these answering besides
+`E2`/`E3`/`E8`: `E0`, `E1`, `E4`, `E5`, `E6`, `E9`, `EB`, `EC`, `ED`, `EE`, `EF`, `F1`, `F2`, `F5`,
+`F7`, `F8`, `F9`, `FA`, `FC`, `FD`, `FE` (some only intermittently). That includes the six seen in
+Samsung's own DDC traffic by the upstream tracer (`ED`, `EF`, `F1`, `F8`, `F9`, `FA`). The Settings
+debug panel reads all of them. Observations so far:
 
-**What's needed to investigate them**: capture raw values for each code across a range of known,
-deliberate monitor states (different layouts, sources, audio settings) via the app's own debug
-mode (see the README) or a direct CLI query, and look for correlations - the same before/after
-comparison approach that resolved the E8 audio masking and (pending) the 3-way E3 decode. Given
-how many past findings in this document turned out to need real-hardware data to settle safely,
-that's assumed here too rather than guessing from the trace alone.
+- `ED`/`EF`/`EE` read `0x00FD` while PBP/PiP is on and `0x0000` while off: likely mirrors of the
+  on/off state.
+- `FE` read `2` in Large-1 / Small-2 and `1` in 50/50, but not consistently enough to rely on.
+- `F2` changed (`0x0000` → `0x0010`) when the PiP position was changed in the monitor's menu, but
+  it also changes between sessions on its own.
+- PiP size and position show up in E2 (bits 4-6) rather than in a separate code. No code that
+  *sets* them is known; finding one safely would mean tracing what Samsung's own software sends,
+  not trying writes to unknown codes.
 
-## 3-way PBP layout transitions may need a longer settle delay than 2-way/PIP
+None of these are written by the app. The capabilities string couldn't be read over DXVA2.
 
-`MonitorActions.LAYOUT_SETTLE_DELAY_MS` (currently `4000L`) is applied uniformly after every
-layout write, but the g95nc-ddc protocol notes specifically call out 3-way PBP (`PBP_3_*`)
-transitions as briefly dropping DDC entirely while the monitor re-enumerates - a bigger disruption
-than a 2-way or PIP switch causes. A single fixed delay may be needlessly long for 2-way/PIP while
-still not being long enough for 3-way, but there's no real-hardware data yet on how long a 3-way
-transition actually takes to settle. **Marked as a TODO in the code, not implemented** - sizing a
-3-way-specific delay needs real timing data (e.g. how long after a 3-way layout write `getStatus()`
-takes to stop returning stale/zero reads) rather than a guess.
+## Layout transition timing
+
+Windows: `LayoutWriter` and `PaneSourceWriter` confirm every change from the monitor's readback
+(see `MonitorController.confirmsWrites`), so `MonitorActions` no longer uses fixed delays there.
+Measured: 1.2-6s per switch (see docs/PROTOCOL.md).
+
+Linux/macOS: unchanged. They still use `MonitorActions.LAYOUT_SETTLE_DELAY_MS` and
+`SOURCE_SETTLE_DELAY_MS` (4s each) plus a `LayoutWriter.Fixed` wait for the new Off sequence
+(1s after a layout write while off, before `01`). Their transports (`ddcutil`,
+`betterdisplaycli`) start a process per read, and macOS's channel is documented above as
+degrading under heavy traffic, so readback polling is left until it's tested on real hardware.

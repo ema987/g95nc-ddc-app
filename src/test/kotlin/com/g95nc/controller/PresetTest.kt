@@ -61,21 +61,21 @@ class PresetTest {
     }
 
     @Test
-    fun testFormatPresetSources_2WayShowsLeftAndRightSub() {
+    fun testFormatPresetSources_2WayNumbersPanesLeftToRight() {
         val p = preset(
             "1", "2-way", Layout.PBP_2_50_50,
             mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1, PaneChannel.PANE_2 to SourceCode.HDMI2)
         )
-        assertEquals("Left: HDMI 1  ·  Right/Sub: HDMI 2", formatPresetSources(p))
+        assertEquals("1: HDMI 1  ·  2: HDMI 2", formatPresetSources(p))
     }
 
     @Test
-    fun testFormatPresetSources_pipUsesLeftAndRightSubLikeA2Way() {
+    fun testFormatPresetSources_pipShowsMainAndSub() {
         val p = preset(
             "1", "PIP", Layout.PIP,
             mapOf(PaneChannel.PANE_1 to SourceCode.HDMI3, PaneChannel.PANE_2 to SourceCode.DP)
         )
-        assertEquals("Left: HDMI 3  ·  Right/Sub: DisplayPort", formatPresetSources(p))
+        assertEquals("Main: HDMI 3  ·  Sub: DisplayPort", formatPresetSources(p))
     }
 
     @Test
@@ -88,13 +88,13 @@ class PresetTest {
                 PaneChannel.PANE_3 to SourceCode.HDMI3
             )
         )
-        assertEquals("Left: HDMI 1  ·  Middle: DisplayPort  ·  Right: HDMI 3", formatPresetSources(p))
+        assertEquals("1: HDMI 1  ·  2: DisplayPort  ·  3: HDMI 3", formatPresetSources(p))
     }
 
     @Test
     fun testFormatPresetSources_missingPaneShowsPlaceholder() {
         val p = preset("1", "Incomplete", Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1))
-        assertEquals("Left: HDMI 1  ·  Right/Sub: —", formatPresetSources(p))
+        assertEquals("1: HDMI 1  ·  2: —", formatPresetSources(p))
     }
 
     @Test
@@ -165,6 +165,34 @@ class PresetTest {
     fun testMatchesStatus_falseWhenPinnedAudioDiffers() {
         val p = preset("1", "A", Layout.OFF, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1), audioSource = 1)
         val s = status(Layout.OFF, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1), audio = 2)
+        assertFalse(p.matchesStatus(s))
+    }
+
+    @Test
+    fun testMatchesStatus_threeWay_ignoresPanes1And2_whichTheMonitorDoesNotReport() {
+        val p = preset("1", "A", Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI3))
+        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_3 to SourceCode.HDMI3))
+        assertTrue(p.matchesStatus(s))
+    }
+
+    @Test
+    fun testMatchesStatus_threeWay_falseWhenPane3Differs() {
+        val p = preset("1", "A", Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI3))
+        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_3 to SourceCode.HDMI1))
+        assertFalse(p.matchesStatus(s))
+    }
+
+    @Test
+    fun testMatchesStatus_falseWhenTheStatusReportsAPaneThePresetLacks() {
+        val p = preset("1", "A", Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1))
+        val s = status(Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1, PaneChannel.PANE_2 to SourceCode.DP))
+        assertFalse(p.matchesStatus(s))
+    }
+
+    @Test
+    fun testMatchesStatus_twoWay_falseWhenPane2IsMissingFromTheStatus() {
+        val p = preset("1", "A", Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1, PaneChannel.PANE_2 to SourceCode.DP))
+        val s = status(Layout.PBP_2_50_50, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI1))
         assertFalse(p.matchesStatus(s))
     }
 }

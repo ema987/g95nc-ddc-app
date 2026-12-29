@@ -16,13 +16,57 @@ object DdcStatusReader {
         val zeroConfirmations: Int = 2
     )
 
-    fun layoutFromE2(e2: Int): Layout = when (e2) {
-        0x3901, 0x3903 -> Layout.PBP_2_50_50
-        0x3909 -> Layout.PBP_3_50_25_25
-        0x390b -> Layout.PBP_3_25_50_25
-        0x390d -> Layout.PBP_3_25_25_50
-        0x390f -> Layout.PIP
-        else -> Layout.OFF
+    /**
+     * The E2 readback, measured on real hardware (firmware 1009.2, 2026-11-30): `0x39NN` where
+     * - bit 0 is on/off (PBP/PiP shown vs. single source),
+     * - bits 1-3 are the layout number ([Layout.statusIndex]), which the monitor keeps while off,
+     * - bits 4-6 are PiP size/position settings (0x10 = large, 0x40 = top-right seen), present in
+     *   every layout, not only while in PiP.
+     * So the readback must be decoded bit by bit, never matched against whole values.
+     */
+    data class E2Status(val on: Boolean, val layoutIndex: Int, val pipBits: Int)
+
+    fun decodeE2(e2: Int): E2Status? =
+        if ((e2 and 0xFF00) != 0x3900) null
+        else E2Status(on = (e2 and 0x01) != 0, layoutIndex = (e2 shr 1) and 0x07, pipBits = e2 and 0x70)
+
+    /** Off / single source. 0x0000 is what the bus echoes while busy, so it's treated the same,
+     * behind the same consecutive-read confirmation as before. */
+    fun isSingleSourceE2(e2: Int): Boolean = e2 == 0 || decodeE2(e2)?.on == false
+
+    /** The layout being shown: [Layout.OFF] unless E2 reports on. */
+    fun layoutFromE2(e2: Int): Layout =
+        decodeE2(e2)?.takeIf { it.on }?.let { Layout.fromStatusIndex(it.layoutIndex) } ?: Layout.OFF
+
+    /** The layout the monitor is showing, or (while off) would turn on into. */
+    fun rememberedLayoutFromE2(e2: Int): Layout? = decodeE2(e2)?.let { Layout.fromStatusIndex(it.layoutIndex) }
+
+    /**
+     * Where E3's readback carries each pane's input in [layout], as a bit shift (8 = high byte,
+     * 0 = low byte). The single source of truth for which panes can be read back:
+     * - 2-way and PiP: high byte = pane 1 (main), low byte = pane 2 (sub).
+     * - 3-way: low byte = pane 3. Panes 1 and 2 are packed into the high byte in a format that
+     *   isn't decoded yet (0x86 with 1 = HDMI 2, 2 = DP), so they're absent here.
+     * - Off: none; the single input is VCP 0x60.
+     */
+    fun e3Positions(layout: Layout): Map<PaneChannel, Int> = when (layout.group) {
+        LayoutGroup.TWO_WAY, LayoutGroup.PIP -> mapOf(PaneChannel.PANE_1 to 8, PaneChannel.PANE_2 to 0)
+        LayoutGroup.THREE_WAY -> mapOf(PaneChannel.PANE_3 to 0)
+        LayoutGroup.OFF -> emptyMap()
+    }
+
+    /** Panes [layout] shows whose input the monitor doesn't report (3-way panes 1 and 2). */
+    fun unreportedPanes(layout: Layout?): Set<PaneChannel> =
+        if (layout == null || layout == Layout.OFF) emptySet()
+        else paneSlotsFor(layout).map { it.first }.toSet() - e3Positions(layout).keys
+
+    fun sourceInE3(e3: Int, shift: Int): SourceCode? = SourceCode.fromE3Code((e3 shr shift) and 0xFF)
+
+    /** Pane sources from E3 (see [e3Positions]), or null if any doesn't decode (the bus echoing
+     * garbage). */
+    fun panesFromE3(layout: Layout, e3: Int): Map<PaneChannel, SourceCode>? {
+        val panes = e3Positions(layout).mapValues { (_, shift) -> sourceInE3(e3, shift) }
+        return if (panes.values.any { it == null }) null else panes.mapValues { it.value!! }
     }
 
     /**
@@ -44,7 +88,7 @@ object DdcStatusReader {
                 return@repeat
             }
 
-            if (e2 == 0 || e2 == 0x3900) {
+            if (isSingleSourceE2(e2)) {
                 consecutiveZeros++
                 if (consecutiveZeros < config.zeroConfirmations) {
                     delay(config.pollDelayMs)
@@ -59,51 +103,34 @@ object DdcStatusReader {
                     layoutStatusRaw = e2,
                     paneSources = mainSource?.let { mapOf(PaneChannel.PANE_1 to it) } ?: emptyMap(),
                     audioSource = readSettledAudioSource(config.pollDelayMs, readVcp),
-                    mainInputSource = v60
+                    mainInputSource = v60,
+                    rememberedLayout = rememberedLayoutFromE2(e2)
                 )
             }
 
             consecutiveZeros = 0
 
-            if ((e2 and 0xFF00) == 0x3900) {
+            if (decodeE2(e2) != null) {
+                val layout = layoutFromE2(e2)
                 val e3 = readVcp("E3")
-                if (e3 == null) {
+                val panes = e3?.let { panesFromE3(layout, it) }
+                if (panes == null) {
+                    // Unreadable, or the bus is still echoing garbage - retry the whole E2 fetch.
                     delay(config.pollDelayMs)
                     return@repeat
                 }
-
-                // KNOWN GAP: this decode only recovers two pane sources (high byte / low byte),
-                // which is all a 2-way split needs - but a 3-way split (PBP_3_*) has a third pane
-                // that's simply never populated here. The g95nc-ddc protocol notes only vaguely
-                // describe the 3-way E3 readback ("high byte 0xc0, low bytes encode current pane
-                // sources") without the exact bit layout, and this project's own convention is to
-                // verify protocol behavior empirically rather than guess it - a wrong guess here
-                // could easily make 3-way status resolution worse (e.g. never validating and
-                // falling through to recoveryExhausted) rather than better. Needs a real `getvcp
-                // E3` (or betterdisplaycli equivalent) reading taken while the monitor is actually
-                // in a 3-way layout before this can be fixed for real.
-                val leftCode = (e3 shr 8) and 0xFF
-                val rightCode = e3 and 0xFF
-                if (SourceCode.fromE3Code(leftCode) == null || SourceCode.fromE3Code(rightCode) == null) {
-                    // Bus is still echoing garbage - retry the whole E2 fetch.
-                    delay(config.pollDelayMs)
-                    return@repeat
-                }
-
-                val panes = mutableMapOf<PaneChannel, SourceCode>()
-                SourceCode.fromE3Code(leftCode)?.let { panes[PaneChannel.PANE_1] = it }
-                SourceCode.fromE3Code(rightCode)?.let { panes[PaneChannel.PANE_2] = it }
 
                 return MonitorStatus(
-                    layout = layoutFromE2(e2),
+                    layout = layout,
                     layoutStatusRaw = e2,
                     paneSources = panes,
                     audioSource = readSettledAudioSource(config.pollDelayMs, readVcp),
-                    mainInputSource = 0
+                    mainInputSource = 0,
+                    rememberedLayout = layout
                 )
             }
 
-            // E2 is neither 0/0x3900 nor 0x39xx - garbage readback, keep waiting.
+            // E2 is neither 0 nor 0x39xx - garbage readback, keep waiting.
             delay(config.pollDelayMs)
         }
 

@@ -485,13 +485,15 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
             scope.launch {
                 val currentStatus = status
                 runBusy {
-                    MonitorActions.applyTarget(
+                    val applied = MonitorActions.applyTarget(
                         controller = controller,
                         currentStatus = currentStatus,
                         targetLayout = preset.layout,
                         targetPaneSources = preset.paneSources,
                         targetAudioSource = preset.audioSource
                     )
+                    // Read before getStatus(), which clears it.
+                    val failureReason = if (applied) null else LastControllerError.message
 
                     val newStatus = controller.getStatus()
                     status = newStatus
@@ -504,7 +506,11 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
                         if (newStatus != null && preset.matchesStatus(newStatus)) {
                             Notification(AppInfo.NAME, "Applied preset \"${preset.name}\"", Notification.Type.Info)
                         } else {
-                            Notification(AppInfo.NAME, "Couldn't confirm preset \"${preset.name}\" was applied", Notification.Type.Warning)
+                            Notification(
+                                AppInfo.NAME,
+                                "Couldn't confirm preset \"${preset.name}\" was applied" + (failureReason?.let { ": $it" } ?: ""),
+                                Notification.Type.Warning
+                            )
                         }
                     )
 
@@ -664,13 +670,15 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
                                         val currentStatus = status
                                         runBusy {
                                             val succeeded = action(currentStatus)
+                                            // Read before getStatus(), which clears it.
+                                            val failureReason = if (succeeded) null else LastControllerError.message
                                             status = controller.getStatus()
                                             if (succeeded) {
                                                 if (currentStatus != null && safeMode) {
                                                     pendingChange = PendingChange(currentStatus, 15)
                                                 }
                                             } else {
-                                                actionFailureMessage = LastControllerError.message ?: "the change may not have applied."
+                                                actionFailureMessage = failureReason ?: "the change may not have applied."
                                             }
                                         }
                                     }

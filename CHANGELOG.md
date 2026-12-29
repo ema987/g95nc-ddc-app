@@ -9,6 +9,8 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-29
+
 Based on measurements from a real G95NC (firmware 1009.2, Windows, macOS & Linux); details in
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
@@ -130,7 +132,8 @@ First public release.
   (`.deb`, `.rpm`), plus a portable Linux `.tar.gz` for immutable distros (Bazzite, Silverblue,
   SteamOS...) whose `install.sh` adds a start menu entry and supports `--update` and `--uninstall`.
 
-[Unreleased]: https://github.com/ema987/g95nc-ddc-app/compare/v1.1.1...HEAD
+[Unreleased]: https://github.com/ema987/g95nc-ddc-app/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/ema987/g95nc-ddc-app/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/ema987/g95nc-ddc-app/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/ema987/g95nc-ddc-app/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/ema987/g95nc-ddc-app/releases/tag/v1.0.0

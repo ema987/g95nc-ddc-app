@@ -7,9 +7,6 @@ This app is a frontend and extension of the reverse-engineered scripts from the 
 > [!WARNING]
 > **Experimental and vibe-coded.** This app was built largely with AI assistance ([Claude Code](https://claude.com/claude-code) and [Antigravity](https://antigravity.google/)/Gemini) as a personal project. It works on my setup, but it sends raw DDC/CI commands to your monitor - use it at your own risk, and expect rough edges.
 
-> [!NOTE]
-> **Windows status.** I haven't personally tested the Windows build (native DXVA2 backend and `.msi` installer) on real Windows hardware, though it has been reported as working by a user in the comments on [my blog post](https://www.emanuelepapa.dev/control-your-samsung-odyssey-g95nc-57-pbp-layouts-and-inputs-from-the-desktop-with-g95nc-controller/). Reports and fixes are still very welcome.
-
 <p align="center">
   <img src="docs/screenshots/dashboard-dark.png" alt="Dashboard (dark theme)" width="420">
   <img src="docs/screenshots/dashboard-light.png" alt="Dashboard (light theme)" width="420">
@@ -143,9 +140,8 @@ reads - it never writes - so it's safe to use freely while diagnosing an issue.
 This README stays focused on installing and using the app. How the monitor's DDC/CI control
 actually works (measured on a real G95NC, Windows, firmware 1009.2) is written up in
 [docs/PROTOCOL.md](docs/PROTOCOL.md). Unresolved questions and deliberately-deferred fixes live in
-[INVESTIGATIONS.md](INVESTIGATIONS.md): 3-way panes 1-2 not being readable yet, an Off/Single
-Source false-read quirk, DDC/CI channel degradation under heavy use, undecoded vendor codes, and
-Linux/macOS timing that hasn't been re-tested.
+[INVESTIGATIONS.md](INVESTIGATIONS.md): an Off/Single Source false-read quirk, DDC/CI channel
+degradation under heavy use, and undecoded vendor codes.
 
 ## Parked ideas (not yet decided)
 - **Keyboard shortcuts** for common actions (layout/source switching, presets). Not yet

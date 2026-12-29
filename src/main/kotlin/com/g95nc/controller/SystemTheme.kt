@@ -14,9 +14,12 @@ import java.io.File
  * desktop environment) falls back to dark, since that's this app's original and primary look.
  */
 object SystemTheme {
+    private fun defaultKdeGlobals(): File = File(System.getProperty("user.home"), ".config/kdeglobals")
+
     suspend fun isDark(
         commandRunner: CommandRunner = ProcessUtils,
-        platform: Platform = Platform.detect()
+        platform: Platform = Platform.detect(),
+        kdeGlobals: File = defaultKdeGlobals()
     ): Boolean = try {
         when (platform) {
             // No key at all (the default) means Light - `defaults read` prints an error to
@@ -39,7 +42,7 @@ object SystemTheme {
 
             // XDG Desktop Portal works across KDE Plasma, GNOME, and Wayland compositors:
             // uint32 1 = prefer-dark, 2 = prefer-light, 0 = no preference (light).
-            Platform.LINUX -> detectLinuxDark(commandRunner)
+            Platform.LINUX -> detectLinuxDark(commandRunner, kdeGlobals)
 
             Platform.OTHER -> true
         }
@@ -54,10 +57,11 @@ object SystemTheme {
      */
     suspend fun isTrayDark(
         commandRunner: CommandRunner = ProcessUtils,
-        platform: Platform = Platform.detect()
+        platform: Platform = Platform.detect(),
+        kdeGlobals: File = defaultKdeGlobals()
     ): Boolean = try {
         when (platform) {
-            Platform.MAC, Platform.LINUX -> isDark(commandRunner, platform)
+            Platform.MAC, Platform.LINUX -> isDark(commandRunner, platform, kdeGlobals)
             Platform.WINDOWS -> {
                 val output = commandRunner.run(
                     listOf(
@@ -74,7 +78,10 @@ object SystemTheme {
         true
     }
 
-    private suspend fun detectLinuxDark(commandRunner: CommandRunner): Boolean {
+    private suspend fun detectLinuxDark(
+        commandRunner: CommandRunner,
+        kdeGlobals: File = defaultKdeGlobals()
+    ): Boolean {
         val portal = try {
             commandRunner.run(
                 listOf(
@@ -91,7 +98,7 @@ object SystemTheme {
         val portalValue = Regex("""uint32\s+(\d+)""").find(portal)?.groupValues?.get(1)?.toIntOrNull()
         if (portalValue != null) return portalValue == 1
 
-        isKdeDark()?.let { return it }
+        isKdeDark(kdeGlobals)?.let { return it }
 
         val colorScheme = try {
             commandRunner.run(listOf("gsettings", "get", "org.gnome.desktop.interface", "color-scheme"))
@@ -172,7 +179,7 @@ object SystemTheme {
         }
 
     internal fun isKdeDark(
-        kdeGlobals: File = File(System.getProperty("user.home"), ".config/kdeglobals")
+        kdeGlobals: File = defaultKdeGlobals()
     ): Boolean? = try {
         if (!kdeGlobals.exists()) null
         else {

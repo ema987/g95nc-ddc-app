@@ -65,6 +65,12 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows, macOS & Linux
   `GetPhysicalMonitorsFromHMONITOR` wasn't one contiguous block of memory, which JNA rejects once
   it holds two or more monitors. The not-found message also no longer asks whether DDC/CI is
   enabled in the monitor's menu; the G95NC has no such setting.
+- Windows: DXVA2 I2C calls are now serialized with a 50 ms minimum gap and retry transient read
+  errors (e.g. `0xC0262585`) on the same handle before rediscovering monitors; failed discovery now
+  surfaces the Win32 error code and likely cause (such as `0xC0262589` on DP 2.1 or Intel iGPU
+  native HDMI ports, and `0xC0262582` on I2C transmit failures); uncaught exceptions are logged to
+  `~/.config/g95nc-controller/crash.log` and shown in an error dialog instead of jpackage's generic
+  "Failed to launch JVM" message.
 
 ### Changed
 - Layout list now matches the monitor's own menu, in its order and wording, grouped 2-way / 3-way

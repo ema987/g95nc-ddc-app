@@ -29,6 +29,9 @@ private val singleInstanceLock = SingleInstanceLock(
 private val instanceSocket = InstanceSocket(
     java.io.File(singleInstanceLock.lockFilePath.parentFile, "app.sock").toPath()
 )
+private val crashLogger = CrashLogger(
+    java.io.File(singleInstanceLock.lockFilePath.parentFile, "crash.log")
+)
 
 // Bumped (on the UI thread) each time something outside the app asks to see the dashboard: a
 // second launch via [instanceSocket], or macOS reopening the app. See runMainApplication().
@@ -218,6 +221,34 @@ private fun nudgeWindowSize(window: java.awt.Window) {
 private const val BACKGROUND_FLAG = "--background"
 
 fun main(args: Array<String>) {
+    Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+        crashLogger.record(thread.name, throwable)
+        System.err.println("Uncaught exception on thread ${thread.name}:")
+        throwable.printStackTrace()
+    }
+    try {
+        runMain(args)
+    } catch (t: Throwable) {
+        val savedTo = crashLogger.record(Thread.currentThread().name, t)
+        System.err.println("Fatal error in ${AppInfo.NAME}:")
+        t.printStackTrace()
+        try {
+            val detail = t.message?.takeIf { it.isNotBlank() } ?: t::class.simpleName ?: "Unknown error"
+            val logHint = savedTo?.let { "\n\nCrash details saved to:\n${it.absolutePath}" } ?: ""
+            javax.swing.JOptionPane.showMessageDialog(
+                null,
+                "${AppInfo.NAME} encountered an unexpected error:\n$detail$logHint",
+                "${AppInfo.NAME} Error",
+                javax.swing.JOptionPane.ERROR_MESSAGE
+            )
+        } catch (_: Throwable) {
+            // Headless or AWT unavailable - crash.log and stderr already captured it.
+        }
+        exitProcess(1)
+    }
+}
+
+private fun runMain(args: Array<String>) {
     // Must be set (and the Dock icon applied) before any AWT/Swing/Compose window is created -
     // macOS otherwise shows the JVM's main class name ("MainKt") and the default Java icon for a
     // plain, unpackaged java process.

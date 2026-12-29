@@ -9,7 +9,7 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
-Based on measurements from a real G95NC (firmware 1009.2, Windows & Linux); details in
+Based on measurements from a real G95NC (firmware 1009.2, Windows, macOS & Linux); details in
 [docs/PROTOCOL.md](docs/PROTOCOL.md).
 
 ### Added
@@ -27,9 +27,13 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows & Linux); deta
   this layout" without turning on. The app now writes the layout, then `0x01` to turn on straight
   into it (one mode switch).
 - Switching out of PiP to another layout silently did nothing: the monitor ignores layout writes in
-  PiP. On Windows the app now sends `0x02`, which switches PiP back to the last PBP layout, then the
-  chosen layout if it's a different one. On Linux/macOS (timing untested) it says to use the
-  monitor's menu instead.
+  PiP. The app now sends `0x02` to switch PiP back to the last PBP layout, then writes the chosen
+  layout if it's a different one (using readback confirmation on Windows, and gentle stage
+  confirmation with retry on macOS and Linux).
+- macOS: switching layouts changes the G95NC's EDID product ID and caused BetterDisplay to assign a
+  new `tagID`, leaving subsequent reads/writes targeting the stale `tagID` until restart. The app
+  now clears its cached `tagID` after layout writes and refreshes it automatically on stale-tag
+  failures.
 - Windows: a layout change could leave the app stuck loading. Writes Windows rejects while it
   re-enumerates the displays are retried, a layout or turn-on the monitor missed is resent, the
   app never turns on into the old layout if the new one wasn't taken, and every wait has a

@@ -73,6 +73,9 @@ class LayoutWriterTest {
     /** Windows timing on the test's virtual clock, so every bound is the scheduler's time. */
     private fun TestScope.confirm() = LayoutWriter.Confirm(nowMs = { testScheduler.currentTime })
 
+    /** Linux/macOS timing on the test's virtual clock. */
+    private fun TestScope.fixed() = LayoutWriter.Fixed(nowMs = { testScheduler.currentTime })
+
     private suspend fun FakeMonitor.set(layout: Layout, timing: LayoutWriter.Timing) =
         LayoutWriter.setLayout(layout, timing, write = { write(it) }, readE2 = { e2() })
 
@@ -182,15 +185,75 @@ class LayoutWriterTest {
     }
 
     @Test
-    fun fixedTiming_fromPip_sendsNothingAndExplains() = runTest {
-        LastControllerError.clear()
-        val monitor = FakeMonitor(on = true, index = 7)
-        assertFalse(monitor.set(Layout.PBP_3_EQUAL, LayoutWriter.Fixed()))
-        assertEquals(emptyList(), monitor.writes)
-        assertEquals(
-            "Leaving PiP from the app is only supported on Windows so far. Switch to Equal split 1-2-3 with the monitor's own menu.",
-            LastControllerError.message
+    fun fixedTiming_fromPip_02ReturnsToLastPbpWithoutSecondSwitchIfAlreadyTarget() = runTest {
+        val monitor = FakeMonitor(on = true, index = 7, lastPbpIndex = 1)
+        assertTrue(monitor.set(Layout.PBP_2_LARGE_LEFT, fixed()))
+        assertEquals(listOf(0x02), monitor.writes)
+        assertEquals(Layout.PBP_2_LARGE_LEFT, monitor.shown)
+        // 3s initial wait + 2 confirming polls at 1.5s each
+        assertEquals(6_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun fixedTiming_fromPip_toAnotherLayout_sends02ConfirmsThenSendsTarget() = runTest {
+        val monitor = FakeMonitor(on = true, index = 7, lastPbpIndex = 1)
+        assertTrue(monitor.set(Layout.PBP_3_EQUAL, fixed()))
+        assertEquals(listOf(0x02, 0x06), monitor.writes)
+        assertEquals(Layout.PBP_3_EQUAL, monitor.shown)
+        assertEquals(12_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun fixedTiming_offRememberingPip_turnsOnConfirmsLeavesPipThenSwitchesToTarget() = runTest {
+        val monitor = FakeMonitor(on = false, index = 7, lastPbpIndex = 1)
+        assertTrue(monitor.set(Layout.PBP_3_EQUAL, fixed()))
+        assertEquals(listOf(0x01, 0x02, 0x06), monitor.writes)
+        assertEquals(Layout.PBP_3_EQUAL, monitor.shown)
+        assertEquals(18_000L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun fixedTiming_fromPip_resends02OnceIfMissed() = runTest {
+        var missedFirst02 = true
+        val monitor = FakeMonitor(on = true, index = 7, lastPbpIndex = 1)
+        val ok = LayoutWriter.setLayout(
+            Layout.PBP_2_LARGE_LEFT, fixed(),
+            write = { code ->
+                if (code == 0x02 && missedFirst02) {
+                    missedFirst02 = false
+                    monitor.writes += code
+                    true // monitor ignored it while still settling
+                } else {
+                    monitor.write(code)
+                }
+            },
+            readE2 = { monitor.e2() }
         )
+        assertTrue(ok)
+        assertEquals(listOf(0x02, 0x02), monitor.writes)
+        assertEquals(Layout.PBP_2_LARGE_LEFT, monitor.shown)
+    }
+
+    @Test
+    fun fixedTiming_fromPip_resendsTargetLayoutOnceIfMissedAfterLeavingPip() = runTest {
+        var missedFirstTarget = true
+        val monitor = FakeMonitor(on = true, index = 7, lastPbpIndex = 1)
+        val ok = LayoutWriter.setLayout(
+            Layout.PBP_3_EQUAL, fixed(),
+            write = { code ->
+                if (code == 0x06 && missedFirstTarget) {
+                    missedFirstTarget = false
+                    monitor.writes += code
+                    true // monitor ignored it right after leaving PiP
+                } else {
+                    monitor.write(code)
+                }
+            },
+            readE2 = { monitor.e2() }
+        )
+        assertTrue(ok)
+        assertEquals(listOf(0x02, 0x06, 0x06), monitor.writes)
+        assertEquals(Layout.PBP_3_EQUAL, monitor.shown)
     }
 
     @Test

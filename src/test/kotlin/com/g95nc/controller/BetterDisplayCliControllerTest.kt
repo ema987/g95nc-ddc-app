@@ -222,4 +222,95 @@ class BetterDisplayCliControllerTest {
             runner.invocations.filter { it.contains("set") && it.contains("--vcp=0xE2") }.map { it.last() }
         )
     }
+
+    @Test
+    fun testSetLayout_clearsCachedTagSoNewTagIdIsDiscoveredAfterModeSwitch() = runTest {
+        var switched = false
+        val newIdentifiersOutput = """
+            {
+              "UUID" : "DDD",
+              "name" : "Odyssey G95NC",
+              "tagID" : "100"
+            }
+        """.trimIndent()
+        val runner = FakeCommandRunner { cmd ->
+            when {
+                cmd.contains("--identifiers") -> if (switched) newIdentifiersOutput else identifiersOutput
+                cmd.contains("set") && cmd.contains("--vcp=0xE2") -> { switched = true; "" }
+                !switched && cmd.contains("--tagID=6") && cmd.contains("--vcp=0xE2") -> "0x3901"
+                switched && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE2") -> "0x3905"
+                switched && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE3") -> "0x0110"
+                switched && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE8") -> "0x01"
+                else -> "Failed."
+            }
+        }
+        val controller = BetterDisplayCliController("betterdisplaycli", runner)
+
+        assertTrue(controller.setLayout(Layout.PBP_2_LARGE_RIGHT))
+        val status = controller.getStatus()
+
+        assertEquals(Layout.PBP_2_LARGE_RIGHT, status?.layout)
+        assertEquals(2, runner.countInvocationsContaining("--identifiers"))
+    }
+
+    @Test
+    fun testGetVcpValue_refreshesStaleTagIdWhenMonitorReEnumeratesExternally() = runTest {
+        var tagChanged = false
+        val newIdentifiersOutput = """
+            {
+              "UUID" : "DDD",
+              "name" : "Odyssey G95NC",
+              "tagID" : "100"
+            }
+        """.trimIndent()
+        val runner = FakeCommandRunner { cmd ->
+            when {
+                cmd.contains("--identifiers") -> if (tagChanged) newIdentifiersOutput else identifiersOutput
+                !tagChanged && cmd.contains("--tagID=6") && cmd.contains("--vcp=0xE2") -> "0x3901"
+                tagChanged && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE2") -> "0x3905"
+                tagChanged && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE3") -> "0x0110"
+                tagChanged && cmd.contains("--tagID=100") && cmd.contains("--vcp=0xE8") -> "0x01"
+                else -> "Failed."
+            }
+        }
+        val controller = BetterDisplayCliController("betterdisplaycli", runner)
+
+        // Prime cachedTagId = "6"
+        assertEquals(0x3901, controller.getRawVcp("E2"))
+
+        // Simulate external layout change (monitor OSD) assigning new tagID=100
+        tagChanged = true
+        val status = controller.getStatus()
+
+        assertEquals(Layout.PBP_2_LARGE_RIGHT, status?.layout)
+        assertEquals(2, runner.countInvocationsContaining("--identifiers"))
+    }
+
+    @Test
+    fun testSetVcpValue_refreshesStaleTagIdOnCliFailure() = runTest {
+        var tagChanged = false
+        val newIdentifiersOutput = """
+            {
+              "UUID" : "DDD",
+              "name" : "Odyssey G95NC",
+              "tagID" : "100"
+            }
+        """.trimIndent()
+        val runner = FakeCommandRunner { cmd ->
+            when {
+                cmd.contains("--identifiers") -> if (tagChanged) newIdentifiersOutput else identifiersOutput
+                !tagChanged && cmd.contains("--tagID=6") && cmd.contains("get") -> "0x3901"
+                tagChanged && cmd.contains("--tagID=100") && cmd.contains("get") -> "0x3905"
+                tagChanged && cmd.contains("--tagID=100") && cmd.contains("set") -> ""
+                else -> "Failed."
+            }
+        }
+        val controller = BetterDisplayCliController("betterdisplaycli", runner)
+
+        assertEquals(0x3901, controller.getRawVcp("E2"))
+        tagChanged = true
+
+        assertTrue(controller.setMainSource(SourceCode.HDMI1))
+        assertTrue(runner.invocations.any { it.contains("set") && it.contains("--tagID=100") })
+    }
 }

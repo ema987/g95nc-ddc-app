@@ -155,7 +155,7 @@ For example, `0x0202` sets pane 3 to HDMI 3. Confirmed for pane 3 in a 3-way lay
 | Layout | E3 read | Example |
 |---|---|---|
 | 2-way, PiP, and off | High byte = pane 1, low byte = pane 2 | `0x0110` = pane 1 HDMI 2, pane 2 DP |
-| 3-way | Low byte = pane 3; panes 1 and 2 are packed into the high byte in an unknown way | `0x8602` = pane 3 HDMI 3 (with pane 1 HDMI 2, pane 2 DP) |
+| 3-way | Packed 16-bit bitfield: bit 15 = `1`, bits 14..10 = pane 1, bits 9..5 = pane 2, bits 4..0 = pane 3 (each 5-bit `e3Code`) | `0x8602` = HDMI 2 / DP / HDMI 3; `0xC022` = DP / HDMI 2 / HDMI 3 |
 
 **While off**, the full-screen input is VCP `60`, using the MCCS codes above.
 
@@ -210,8 +210,6 @@ size or position; finding one safely would mean tracing what Samsung's own softw
 ## Still unknown
 
 - Whether `02` works while off with PiP remembered (it would save a mode switch).
-- The format of panes 1 and 2 in E3's high byte in 3-way layouts. Needs readings while changing
-  pane 1 or pane 2 one at a time.
 - The full meaning of E2 bits 4-6 (PiP size and position), and any code that sets them.
 - What E2 values `0A`-`0F` and `11`+ do.
 - Timing on Linux (`ddcutil`) and macOS (`betterdisplaycli`).
@@ -230,5 +228,5 @@ Compared with [mwd102/g95nc-ddc's protocol notes](https://github.com/mwd102/g95n
 | E2 `06` | "Square center" | Equal split 1-2-3 |
 | E2 readback | A table of whole values | Bit fields: on/off, layout, PiP size/position |
 | Turning on from off | Write a layout | Write the layout (only remembered), then `01` |
-| E3 read in 3-way | Not decodable | Low byte = pane 3; panes 1-2 still unknown |
+| E3 read in 3-way | Not decodable | Packed 16-bit bitfield: bit 15 = `1`, three 5-bit pane codes left-to-right |
 | HDMI 3 via `60` (`0x32`) | Unconfirmed | Works (confirmed 2026-09-06) |

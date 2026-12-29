@@ -169,16 +169,16 @@ class PresetTest {
     }
 
     @Test
-    fun testMatchesStatus_threeWay_ignoresPanes1And2_whichTheMonitorDoesNotReport() {
+    fun testMatchesStatus_threeWay_matchesWhenAllThreePanesMatch() {
         val p = preset("1", "A", Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI3))
-        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_3 to SourceCode.HDMI3))
+        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI3))
         assertTrue(p.matchesStatus(s))
     }
 
     @Test
-    fun testMatchesStatus_threeWay_falseWhenPane3Differs() {
+    fun testMatchesStatus_threeWay_falseWhenAnyPaneDiffers() {
         val p = preset("1", "A", Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI3))
-        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_3 to SourceCode.HDMI1))
+        val s = status(Layout.PBP_3_EQUAL, mapOf(PaneChannel.PANE_1 to SourceCode.HDMI2, PaneChannel.PANE_2 to SourceCode.DP, PaneChannel.PANE_3 to SourceCode.HDMI1))
         assertFalse(p.matchesStatus(s))
     }
 

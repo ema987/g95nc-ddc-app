@@ -13,7 +13,8 @@ import kotlin.test.assertTrue
 class PaneSourceWriterTest {
 
     // E3 readback, from real readings: 2-way/PiP 0x0110 = pane 1 HDMI 2, pane 2 DP;
-    // 3-way 0x8602 = pane 3 HDMI 3 (panes 1-2 not decodable).
+    // 3-way 0x8602 = pane 1 HDMI 2, pane 2 DP, pane 3 HDMI 3;
+    // 3-way 0xC022 = pane 1 DP, pane 2 HDMI 2, pane 3 HDMI 3.
 
     @Test
     fun readbackMatches_twoWayPane1_isTheHighByte() {
@@ -31,13 +32,13 @@ class PaneSourceWriterTest {
     }
 
     @Test
-    fun readbackMatches_threeWayPane3_isTheLowByte() {
+    fun readbackMatches_threeWayPanes_decodePackedBitfield() {
+        assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_1, SourceCode.HDMI2)!!(0x8602))
+        assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_2, SourceCode.DP)!!(0x8602))
         assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_3, SourceCode.HDMI3)!!(0x8602))
-    }
-
-    @Test
-    fun readbackMatches_threeWayPane1_isNotReported() {
-        assertNull(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_1, SourceCode.HDMI2))
+        assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_1, SourceCode.DP)!!(0xC022))
+        assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_2, SourceCode.HDMI2)!!(0xC022))
+        assertTrue(PaneSourceWriter.readbackMatches(Layout.PBP_3_EQUAL, PaneChannel.PANE_3, SourceCode.HDMI3)!!(0xC022))
     }
 
     @Test
@@ -53,7 +54,7 @@ class PaneSourceWriterTest {
         val writes = mutableListOf<Int>()
         val ok = PaneSourceWriter.setSource(
             PaneChannel.PANE_3, SourceCode.HDMI3,
-            write = { writes += it; e3 = 0x8600 or (it and 0xFF); true },
+            write = { writes += it; e3 = 0x8600 or (it and 0x1F); true },
             readE2 = { 0x3907 },
             readE3 = { e3 },
             nowMs = clock()
@@ -64,12 +65,12 @@ class PaneSourceWriterTest {
     }
 
     @Test
-    fun setSource_unreadablePane_writesThenWaitsTheFixedTime() = runTest {
+    fun setSource_unreadableLayout_writesThenWaitsTheFixedTime() = runTest {
         val writes = mutableListOf<Int>()
         val ok = PaneSourceWriter.setSource(
             PaneChannel.PANE_1, SourceCode.DP,
             write = { writes += it; true },
-            readE2 = { 0x3907 },
+            readE2 = { 0x3900 }, // Off: E3 does not report panes
             readE3 = { 0x8602 },
             nowMs = clock()
         )

@@ -41,32 +41,59 @@ object DdcStatusReader {
     /** The layout the monitor is showing, or (while off) would turn on into. */
     fun rememberedLayoutFromE2(e2: Int): Layout? = decodeE2(e2)?.let { Layout.fromStatusIndex(it.layoutIndex) }
 
-    /**
-     * Where E3's readback carries each pane's input in [layout], as a bit shift (8 = high byte,
-     * 0 = low byte). The single source of truth for which panes can be read back:
-     * - 2-way and PiP: high byte = pane 1 (main), low byte = pane 2 (sub).
-     * - 3-way: low byte = pane 3. Panes 1 and 2 are packed into the high byte in a format that
-     *   isn't decoded yet (0x86 with 1 = HDMI 2, 2 = DP), so they're absent here.
-     * - Off: none; the single input is VCP 0x60.
-     */
-    fun e3Positions(layout: Layout): Map<PaneChannel, Int> = when (layout.group) {
-        LayoutGroup.TWO_WAY, LayoutGroup.PIP -> mapOf(PaneChannel.PANE_1 to 8, PaneChannel.PANE_2 to 0)
-        LayoutGroup.THREE_WAY -> mapOf(PaneChannel.PANE_3 to 0)
-        LayoutGroup.OFF -> emptyMap()
+    /** Panes whose inputs E3 reports in [layout]. Off uses VCP 0x60 instead of E3. */
+    fun reportedPanes(layout: Layout): Set<PaneChannel> = when (layout.group) {
+        LayoutGroup.TWO_WAY, LayoutGroup.PIP -> setOf(PaneChannel.PANE_1, PaneChannel.PANE_2)
+        LayoutGroup.THREE_WAY -> setOf(PaneChannel.PANE_1, PaneChannel.PANE_2, PaneChannel.PANE_3)
+        LayoutGroup.OFF -> emptySet()
     }
 
-    /** Panes [layout] shows whose input the monitor doesn't report (3-way panes 1 and 2). */
+    /** Panes [layout] shows whose input the monitor doesn't report (currently none). */
     fun unreportedPanes(layout: Layout?): Set<PaneChannel> =
         if (layout == null || layout == Layout.OFF) emptySet()
-        else paneSlotsFor(layout).map { it.first }.toSet() - e3Positions(layout).keys
+        else paneSlotsFor(layout).map { it.first }.toSet() - reportedPanes(layout)
 
-    fun sourceInE3(e3: Int, shift: Int): SourceCode? = SourceCode.fromE3Code((e3 shr shift) and 0xFF)
-
-    /** Pane sources from E3 (see [e3Positions]), or null if any doesn't decode (the bus echoing
-     * garbage). */
-    fun panesFromE3(layout: Layout, e3: Int): Map<PaneChannel, SourceCode>? {
-        val panes = e3Positions(layout).mapValues { (_, shift) -> sourceInE3(e3, shift) }
-        return if (panes.values.any { it == null }) null else panes.mapValues { it.value!! }
+    /**
+     * Decodes pane sources from a 16-bit VCP `0xE3` readback.
+     *
+     * - 3-way PBP ([LayoutGroup.THREE_WAY]): empirically verified on real hardware (firmware 1009.2)
+     *   as a packed bitfield with bit 15 (`0x8000`) set as the 3-way marker and three 5-bit
+     *   [SourceCode.e3Code] fields left-to-right:
+     *   - bits 14..10: [PaneChannel.PANE_1] (Left)
+     *   - bits 9..5: [PaneChannel.PANE_2] (Middle)
+     *   - bits 4..0: [PaneChannel.PANE_3] (Right)
+     *   Example: `0xC022` = DP (`0x10`) / HDMI 2 (`0x01`) / HDMI 3 (`0x02`).
+     * - 2-way PBP / PiP: high byte = [PaneChannel.PANE_1], low byte = [PaneChannel.PANE_2].
+     * - Off: empty map (single source is read from VCP `0x60`).
+     *
+     * Returns null if the readback does not match the expected format or any field is not a valid
+     * [SourceCode], indicating a stale/garbage bus echo.
+     */
+    fun panesFromE3(layout: Layout, e3: Int): Map<PaneChannel, SourceCode>? = when (layout.group) {
+        LayoutGroup.THREE_WAY -> {
+            if ((e3 and 0x8000) == 0) null
+            else {
+                val left = SourceCode.fromE3Code((e3 shr 10) and 0x1F)
+                val middle = SourceCode.fromE3Code((e3 shr 5) and 0x1F)
+                val right = SourceCode.fromE3Code(e3 and 0x1F)
+                if (left == null || middle == null || right == null) null
+                else mapOf(
+                    PaneChannel.PANE_1 to left,
+                    PaneChannel.PANE_2 to middle,
+                    PaneChannel.PANE_3 to right
+                )
+            }
+        }
+        LayoutGroup.TWO_WAY, LayoutGroup.PIP -> {
+            val left = SourceCode.fromE3Code((e3 shr 8) and 0xFF)
+            val right = SourceCode.fromE3Code(e3 and 0xFF)
+            if (left == null || right == null) null
+            else mapOf(
+                PaneChannel.PANE_1 to left,
+                PaneChannel.PANE_2 to right
+            )
+        }
+        LayoutGroup.OFF -> emptyMap()
     }
 
     /**

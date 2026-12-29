@@ -13,14 +13,18 @@ object PaneSourceWriter {
     /** Retrying a write the transport rejects, and trying to read the layout first. */
     const val RETRY_MS = 3_000L
 
-    /** Used when the readback can't show this pane (3-way panes 1-2): the fixed delay the other
-     * platforms use after a source write. */
+    /** Used when the readback can't show this pane (e.g. if E2 couldn't be read): the fixed delay
+     * the other platforms use after a source write. */
     const val UNCONFIRMABLE_WAIT_MS = 4_000L
 
-    /** How E3 shows [channel]'s source in [layout] (see [DdcStatusReader.e3Positions]), or null
+    /** How E3 shows [channel]'s source in [layout] (see [DdcStatusReader.panesFromE3]), or null
      * where the readback doesn't include it. */
     fun readbackMatches(layout: Layout, channel: PaneChannel, source: SourceCode): ((Int) -> Boolean)? =
-        DdcStatusReader.e3Positions(layout)[channel]?.let { shift -> { e3 -> DdcStatusReader.sourceInE3(e3, shift) == source } }
+        if (channel in DdcStatusReader.reportedPanes(layout)) {
+            { e3 -> DdcStatusReader.panesFromE3(layout, e3)?.get(channel) == source }
+        } else {
+            null
+        }
 
     suspend fun setSource(
         channel: PaneChannel,

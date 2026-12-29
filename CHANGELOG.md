@@ -16,6 +16,11 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
 - [docs/PROTOCOL.md](docs/PROTOCOL.md): how the G95NC's DDC/CI control works, as measured -
   state bits, what each command does in each state, how to get from any state to any layout,
   timing, pane inputs, and what's still unknown.
+- Opening the app again while it's running (e.g. from the desktop shortcut while it sits in the
+  tray) brings up the dashboard instead of an "Already running" message. A login autostart stays
+  in the background. If an older version is the one running, the old message still appears.
+- Settings: "Close to system tray" ("Close to menu bar" on macOS). On by default, as before; turned
+  off, closing the dashboard quits the app (once a change or safety countdown in progress is over).
 
 ### Fixed
 - Turning PBP/PiP on from Off did nothing. While Off, the monitor treats a layout write as "remember
@@ -39,6 +44,12 @@ Based on measurements from a real G95NC (firmware 1009.2, Windows); details in
   as "Off", and after changing the PiP size or position every layout showed as "Off". Status, the
   "Active" badge, Save Current as Preset and the safety revert now decode it properly, and Off shows
   which layout the monitor will turn on into.
+- Windows: after a layout change (which changes the monitor's resolution) the app's contents could
+  be cut off until the window was resized by hand. The app now re-lays out its windows when their
+  display changes and after each layout change it sees.
+- Error messages after a failed action stay until closed (they disappeared after 6s), and they
+  and the debug panel's raw VCP values can be selected and copied (the debug panel has a Copy
+  button).
 - 3-way layouts showed no status at all (their pane-source readback was treated as garbage). They
   now show the layout and pane 3's input; panes 1-2 show "Not reported" (not decodable yet).
 - Windows: the app could pick a monitor that isn't the G95NC (it fell back to the first monitor).

@@ -138,6 +138,9 @@ data class AppConfig(
     val hasSeenFirmwareNotice: Boolean = false,
     val checkUpdatesAtLaunch: Boolean = true,
     val dismissedUpdateVersion: String? = null,
+    /** Closing the dashboard keeps the app running in the system tray / menu bar (the original
+     * behaviour); off, closing it quits the app. */
+    val closeToTray: Boolean = true,
     // Null until the user actually resizes/moves the dashboard - only then do we override the
     // computed default/OS-placed window bounds on the next launch.
     val dashboardWindowWidth: Float? = null,

@@ -202,4 +202,21 @@ class DdcutilControllerTest {
 
         assertNull(controller.getStatus())
     }
+
+    @Test
+    fun testSetLayout_fromOff_writesTheLayoutThenTurnsOn() = runTest {
+        // Off, remembering Large-1 / Small-2: the layout write only changes what it remembers.
+        val runner = FakeCommandRunner { cmd ->
+            when {
+                cmd.contains("detect") -> detectOutput
+                cmd.contains("getvcp") && cmd.contains("E2") -> "VCP E2 SNC x39 x02"
+                else -> ""
+            }
+        }
+        assertTrue(DdcutilController("ddcutil", runner).setLayout(Layout.PBP_2_50_50))
+        assertEquals(
+            listOf("0x03", "0x01"),
+            runner.invocations.filter { it.contains("setvcp") && it.contains("E2") }.map { it[3] }
+        )
+    }
 }

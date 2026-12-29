@@ -21,10 +21,51 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.system.exitProcess
 
 private val singleInstanceLock = SingleInstanceLock(
     java.io.File(System.getProperty("user.home"), ".config/g95nc-controller/app.lock")
 )
+private val instanceSocket = InstanceSocket(
+    java.io.File(singleInstanceLock.lockFilePath.parentFile, "app.sock").toPath()
+)
+
+// Bumped (on the UI thread) each time something outside the app asks to see the dashboard: a
+// second launch via [instanceSocket], or macOS reopening the app. See runMainApplication().
+private var outsideShowRequests by mutableStateOf(0)
+
+/** Listens for those requests from right after the lock is taken, so a launch that comes in while
+ * the UI is still starting isn't told "Already running". */
+private fun listenForShowRequests() {
+    val request = { javax.swing.SwingUtilities.invokeLater { outsideShowRequests++ } }
+    instanceSocket.listen { request() }?.let { listening ->
+        Runtime.getRuntime().addShutdownHook(Thread { listening.close() })
+    }
+    // macOS normally doesn't start a second process at all: opening the app again sends the
+    // running one a "reopen" event instead.
+    try {
+        val desktop = java.awt.Desktop.getDesktop()
+        if (desktop.isSupported(java.awt.Desktop.Action.APP_EVENT_REOPENED)) {
+            desktop.addAppEventListener(java.awt.desktop.AppReopenedListener { request() })
+        }
+    } catch (e: Exception) {
+        // Best effort.
+    }
+}
+
+/** Windows only lets the foreground process hand focus to another one. The launch the user just
+ * clicked is in the foreground, so it lets the running instance - that process only, by the ID it
+ * recorded - raise its dashboard (otherwise it can open behind other windows, with only a flashing
+ * taskbar button). With no recorded ID, nothing is granted. */
+private fun allowRunningInstanceToComeForward() {
+    if (Platform.detect() != Platform.WINDOWS) return
+    val pid = singleInstanceLock.lockHolderPid() ?: return
+    try {
+        User32Ext.INSTANCE.AllowSetForegroundWindow(pid.toInt())
+    } catch (e: Throwable) {
+        // Best effort.
+    }
+}
 
 // Set by the tray / menu bar menu's "About" item - the only way to reach it on every OS, since the
 // app has no macOS app menu (it runs as a menu-bar-only accessory app there, see main()).
@@ -63,7 +104,7 @@ private fun preferredDashboardHeight(): Dp = capToScreenHeight(700.dp)
  * intrinsic-measurement-based auto-size was tried and worked on the dev machine but not on
  * another, so this is a plain constant instead). Bump this if Settings grows a new field/section;
  * anything beyond it is still reachable via the window's scrollable content. */
-private fun preferredSettingsHeight(): Dp = capToScreenHeight(570.dp)
+private fun preferredSettingsHeight(): Dp = capToScreenHeight(610.dp)
 
 /** macOS draws each window's title bar chrome itself, entirely outside Compose - without this
  * hint it just follows the OS's own current appearance regardless of what [AppTheme] resolved to,
@@ -119,6 +160,59 @@ private fun WindowScope.bringToFrontOnOpen(requests: Int = 0) {
     }
 }
 
+/**
+ * Re-lays out the window when the display under it changes mode. The G95NC changes resolution
+ * with every PBP layout and Windows then re-detects the displays; seen on real hardware
+ * (2026-11-30), the window kept its size but its contents stayed cut off until it was resized by
+ * hand. Nudging the size by a pixel and back forces a fresh layout.
+ *
+ * Done when AWT reports a new display configuration on the same display (dragging the window to
+ * another monitor is left to Windows' own DPI handling), and after a layout change the app sees -
+ * several times, since Windows can finish its mode change after E2 already reports the new
+ * layout. The first status load, and a reload after the status was briefly unknown, aren't changes.
+ *
+ * Windows only: the problem was only seen there, and Linux/macOS stay as they were until tested.
+ */
+@Composable
+private fun WindowScope.relayoutOnDisplayChange(layout: Layout?) {
+    if (Platform.detect() != Platform.WINDOWS) return // constant for the whole run
+    val awtWindow = window
+    DisposableEffect(awtWindow) {
+        var displayId = awtWindow.graphicsConfiguration?.device?.iDstring
+        val listener = java.beans.PropertyChangeListener {
+            val now = awtWindow.graphicsConfiguration?.device?.iDstring
+            if (now != null && now == displayId) nudgeWindowSize(awtWindow)
+            displayId = now
+        }
+        awtWindow.addPropertyChangeListener("graphicsConfiguration", listener)
+        onDispose { awtWindow.removePropertyChangeListener("graphicsConfiguration", listener) }
+    }
+    var lastKnownLayout by remember { mutableStateOf<Layout?>(null) }
+    LaunchedEffect(layout) {
+        if (layout == null) return@LaunchedEffect
+        val previous = lastKnownLayout
+        lastKnownLayout = layout
+        if (previous == null || previous == layout) return@LaunchedEffect
+        for (waitMs in listOf(0L, 1_500L, 3_000L)) {
+            delay(waitMs)
+            nudgeWindowSize(awtWindow)
+        }
+    }
+}
+
+private fun nudgeWindowSize(window: java.awt.Window) {
+    javax.swing.SwingUtilities.invokeLater {
+        if (!window.isDisplayable || (window as? java.awt.Frame)?.extendedState == java.awt.Frame.MAXIMIZED_BOTH) {
+            window.validate()
+            window.repaint()
+            return@invokeLater
+        }
+        val size = window.size
+        window.setSize(size.width, size.height + 1)
+        window.setSize(size.width, size.height)
+    }
+}
+
 /** Command-line flag to start in the tray without opening the dashboard - used by Linux autostart
  * (start-on-login.sh), so logging in doesn't pop a window up. */
 private const val BACKGROUND_FLAG = "--background"
@@ -139,6 +233,12 @@ fun main(args: Array<String>) {
     // Two instances polling the same ddcutil/betterdisplaycli channel contend with each other
     // and produce the exact DDC/IPC timeouts this app exists to avoid - so only one may run.
     if (!singleInstanceLock.acquire()) {
+        val outcome = secondLaunch(background = BACKGROUND_FLAG in args) {
+            allowRunningInstanceToComeForward()
+            instanceSocket.requestShow()
+        }
+        // AWT (and on macOS AppKit) may already be running, so end the process explicitly.
+        if (outcome != SecondLaunch.SAY_ALREADY_RUNNING) exitProcess(0)
         singleWindowApplication(
             title = AppInfo.NAME,
             icon = AppIconPainter,
@@ -172,6 +272,7 @@ fun main(args: Array<String>) {
         }
         return
     }
+    listenForShowRequests()
 
     application {
         runMainApplication(startInBackground = BACKGROUND_FLAG in args)
@@ -387,7 +488,13 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
     var settingsRequests by remember { mutableStateOf(0) }
     fun openDashboard() { isDashboardOpen = true; dashboardRequests++ }
     fun openSettings() { isSettingsOpen = true; settingsRequests++ }
-    
+
+    // Opening the app again while it runs shows the dashboard instead of "Already running" (see
+    // listenForShowRequests). Requests that arrived while the UI was starting are served here too.
+    LaunchedEffect(outsideShowRequests) {
+        if (outsideShowRequests > 0) openDashboard()
+    }
+
     val config = ConfigManager.config
     var controller by remember { mutableStateOf(MonitorController.create(config)) }
     var isToolAvailable by remember { mutableStateOf(true) }
@@ -400,11 +507,22 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
     // A write that reported failure even though a subsequent status read still succeeded (so
     // recoveryExhausted never fires) would otherwise be completely silent - see Dashboard's banner.
     var actionFailureMessage by remember { mutableStateOf<String?>(null) }
+    // Set when the dashboard was closed (close to tray off) during a change or the safety
+    // countdown: the app quits once both are over (see dashboardCloseAction).
+    var quitWhenIdle by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val trayState = rememberTrayState()
 
+    LaunchedEffect(quitWhenIdle, isBusy, pendingChange) {
+        if (quitWhenIdle && !isBusy && pendingChange == null) exitApplication()
+    }
+
+    // The failure banner stays until it's closed or the next action starts: the reasons can be long
+    // (e.g. what to do in the monitor's menu), and a banner that vanished after 6s couldn't be read
+    // or copied in time.
     suspend fun runBusy(block: suspend () -> Unit) {
+        actionFailureMessage = null
         isBusy = true
         try {
             block()
@@ -420,14 +538,6 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
         }
     }
 
-    // Auto-dismiss the transient action-failure banner - it's meant to catch the user's attention
-    // right after a failed write, not linger indefinitely.
-    LaunchedEffect(actionFailureMessage) {
-        if (actionFailureMessage != null) {
-            delay(6000)
-            actionFailureMessage = null
-        }
-    }
 
     // Failsafe Timer Loop
     LaunchedEffect(pendingChange) {
@@ -485,13 +595,15 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
             scope.launch {
                 val currentStatus = status
                 runBusy {
-                    MonitorActions.applyTarget(
+                    val applied = MonitorActions.applyTarget(
                         controller = controller,
                         currentStatus = currentStatus,
                         targetLayout = preset.layout,
                         targetPaneSources = preset.paneSources,
                         targetAudioSource = preset.audioSource
                     )
+                    // Read before getStatus(), which clears it.
+                    val failureReason = if (applied) null else LastControllerError.message
 
                     val newStatus = controller.getStatus()
                     status = newStatus
@@ -504,7 +616,11 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
                         if (newStatus != null && preset.matchesStatus(newStatus)) {
                             Notification(AppInfo.NAME, "Applied preset \"${preset.name}\"", Notification.Type.Info)
                         } else {
-                            Notification(AppInfo.NAME, "Couldn't confirm preset \"${preset.name}\" was applied", Notification.Type.Warning)
+                            Notification(
+                                AppInfo.NAME,
+                                "Couldn't confirm preset \"${preset.name}\" was applied" + (failureReason?.let { ": $it" } ?: ""),
+                                Notification.Type.Warning
+                            )
                         }
                     )
 
@@ -596,7 +712,17 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
         }
 
         Window(
-            onCloseRequest = { isDashboardOpen = false },
+            // Settings > "Close to system tray" ("Close to menu bar" on macOS).
+            onCloseRequest = {
+                when (dashboardCloseAction(ConfigManager.config.closeToTray, isBusy || pendingChange != null)) {
+                    DashboardClose.HIDE -> isDashboardOpen = false
+                    DashboardClose.QUIT -> exitApplication()
+                    DashboardClose.HIDE_THEN_QUIT_WHEN_IDLE -> {
+                        isDashboardOpen = false
+                        quitWhenIdle = true
+                    }
+                }
+            },
             title = AppInfo.NAME,
             icon = AppIconPainter,
             state = dashboardWindowState
@@ -604,6 +730,7 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
             AppTheme(themeMode = config.themeMode) { isDark ->
                 syncTitleBarAppearance(isDark)
                 bringToFrontOnOpen(dashboardRequests)
+                relayoutOnDisplayChange(status?.layout)
                 Surface(modifier = Modifier.fillMaxSize()) {
                     if (!isToolAvailable) {
                         OnboardingWizard(
@@ -664,13 +791,15 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
                                         val currentStatus = status
                                         runBusy {
                                             val succeeded = action(currentStatus)
+                                            // Read before getStatus(), which clears it.
+                                            val failureReason = if (succeeded) null else LastControllerError.message
                                             status = controller.getStatus()
                                             if (succeeded) {
                                                 if (currentStatus != null && safeMode) {
                                                     pendingChange = PendingChange(currentStatus, 15)
                                                 }
                                             } else {
-                                                actionFailureMessage = LastControllerError.message ?: "the change may not have applied."
+                                                actionFailureMessage = failureReason ?: "the change may not have applied."
                                             }
                                         }
                                     }
@@ -709,6 +838,7 @@ private fun ApplicationScope.runMainApplication(startInBackground: Boolean = fal
             AppTheme(themeMode = config.themeMode) { isDark ->
                 syncTitleBarAppearance(isDark)
                 bringToFrontOnOpen(settingsRequests)
+                relayoutOnDisplayChange(status?.layout)
                 Surface(modifier = Modifier.fillMaxSize()) {
                     SettingsModal(
                         config = config,

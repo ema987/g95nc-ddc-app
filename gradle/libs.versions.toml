@@ -1,6 +1,6 @@
 [versions]
-kotlin = "2.4.10"
-compose = "1.7.3"
+kotlin = "2.4.21"
+compose = "1.13.0"
 composeIcons = "1.7.3"
 coroutines = "1.11.0"
 serialization = "1.11.0"
@@ -8,9 +8,11 @@ jna = "5.17.0"
 dorkbox-systemtray = "4.4"
 
 [libraries]
+compose-desktop = { module = "org.jetbrains.compose.desktop:desktop", version.ref = "compose" }
 compose-material = { module = "org.jetbrains.compose.material:material", version.ref = "compose" }
 compose-material3 = { module = "org.jetbrains.compose.material3:material3", version.ref = "compose" }
 compose-material-icons = { module = "org.jetbrains.compose.material:material-icons-extended", version.ref = "composeIcons" }
+compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "compose" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
 kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "coroutines" }

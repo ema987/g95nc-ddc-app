@@ -31,7 +31,8 @@ Prebuilt installers are attached to every [GitHub Release](../../releases/latest
 |---|---|
 | macOS (Apple Silicon) | `G95NC-Controller-<version>-macos-arm64.dmg` |
 | macOS (Intel) | `G95NC-Controller-<version>-macos-x64.dmg` |
-| Windows | `G95NC-Controller-<version>-windows-x64.msi` |
+| Windows (x64) | `G95NC-Controller-<version>-windows-x64.msi` |
+| Windows (ARM64) | `G95NC-Controller-<version>-windows-arm64.msi` |
 | Linux (Debian/Ubuntu) | `G95NC-Controller-<version>-linux-x64.deb` |
 | Linux (Fedora/openSUSE) | `G95NC-Controller-<version>-linux-x64.rpm` |
 | Linux (portable, any distro) | `G95NC-Controller-<version>-linux-x64.tar.gz` |

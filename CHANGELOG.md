@@ -9,6 +9,9 @@ the release workflow uses that section as the GitHub release notes.
 
 ## [Unreleased]
 
+### Added
+- Native Windows ARM64 (`.msi`) installer build for Snapdragon and other ARM64 Windows devices.
+
 ## [1.2.0] - 2026-12-29
 
 Based on measurements from a real G95NC (firmware 1009.2, Windows, macOS & Linux); details in

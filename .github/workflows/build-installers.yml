@@ -1,0 +1,174 @@
+name: Build Installers
+
+# Run manually from any branch (GitHub UI or `gh workflow run`) to build installers for selected
+# platforms and upload them as workflow artifacts without creating a GitHub Release.
+# Also called by release.yml to build all platforms for a release tag.
+on:
+  workflow_dispatch:
+    inputs:
+      macos-arm64:
+        description: Build macOS (Apple Silicon) .dmg
+        type: boolean
+        default: false
+      macos-x64:
+        description: Build macOS (Intel) .dmg
+        type: boolean
+        default: false
+      windows-x64:
+        description: Build Windows (x64) .msi
+        type: boolean
+        default: false
+      linux-x64:
+        description: Build Linux (x64) .deb, .rpm, and portable .tar.gz
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      app_version:
+        description: Release version (MAJOR.MINOR.PATCH) to embed in installers and filenames
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  select-platforms:
+    name: Select platforms
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - id: select
+        shell: bash
+        env:
+          APP_VERSION: ${{ inputs.app_version }}
+          MACOS_ARM64: ${{ inputs.macos-arm64 }}
+          MACOS_X64: ${{ inputs.macos-x64 }}
+          WINDOWS_X64: ${{ inputs.windows-x64 }}
+          LINUX_X64: ${{ inputs.linux-x64 }}
+        run: |
+          # linux-x64 is pinned to ubuntu-24.04 rather than ubuntu-latest: jpackage takes the
+          # .deb/.rpm dependency package names from the build machine, so an older LTS keeps the
+          # packages installable on more distros.
+          all='[
+            {"os":"macos-latest","label":"macos-arm64"},
+            {"os":"macos-15-intel","label":"macos-x64"},
+            {"os":"windows-latest","label":"windows-x64"},
+            {"os":"ubuntu-24.04","label":"linux-x64"}
+          ]'
+          # Key off inputs.app_version rather than github.event_name: inside a reusable workflow,
+          # github.event_name is the caller's triggering event (e.g. "push"), not "workflow_call".
+          if [ -n "$APP_VERSION" ]; then
+            if ! [[ "$APP_VERSION" =~ ^[1-9][0-9]*\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::app_version '$APP_VERSION' must look like 1.2.3 (MAJOR > 0)"
+              exit 1
+            fi
+            selected=$(jq -c -n --argjson all "$all" '$all')
+          else
+            selected=$(jq -c -n \
+              --argjson all "$all" \
+              --arg macos_arm64 "$MACOS_ARM64" \
+              --arg macos_x64 "$MACOS_X64" \
+              --arg windows_x64 "$WINDOWS_X64" \
+              --arg linux_x64 "$LINUX_X64" \
+              '[ $all[] | select(
+                (.label == "macos-arm64" and $macos_arm64 == "true") or
+                (.label == "macos-x64"   and $macos_x64 == "true") or
+                (.label == "windows-x64" and $windows_x64 == "true") or
+                (.label == "linux-x64"   and $linux_x64 == "true")
+              ) ]')
+          fi
+          if [ "$selected" = "[]" ]; then
+            echo "::error::No platforms selected. Check at least one platform when running this workflow."
+            exit 1
+          fi
+          matrix=$(jq -c -n --argjson include "$selected" '{include: $include}')
+          echo "Selected matrix: $matrix"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
+  package:
+    name: Package (${{ matrix.label }})
+    needs: select-platforms
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.select-platforms.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      # Release builds embed the tag version; manual workflow_dispatch test builds omit
+      # -PappVersion (so build.gradle.kts uses APP_VERSION="dev" and installerVersion="1.0.0")
+      # and label output files with dev-<short-sha>.
+      - name: Resolve version metadata
+        env:
+          INPUT_VERSION: ${{ inputs.app_version }}
+        run: |
+          if [ -n "$INPUT_VERSION" ]; then
+            echo "APP_VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
+            echo "FILE_VERSION=$INPUT_VERSION" >> "$GITHUB_ENV"
+          else
+            echo "APP_VERSION=" >> "$GITHUB_ENV"
+            echo "FILE_VERSION=dev-${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          fi
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Install rpm tooling
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build installers
+        run: |
+          args=(packageDistributionForCurrentOS --console=plain)
+          if [ -n "$APP_VERSION" ]; then
+            args+=("-PappVersion=$APP_VERSION")
+          fi
+          ./gradlew "${args[@]}"
+
+      # Every runner names its output "G95NC Controller-<version>.<ext>", so the two macOS builds
+      # would collide - rename to a URL-friendly name that also says which OS/arch it's for.
+      - name: Collect installers
+        run: |
+          mkdir dist
+          find build/compose/binaries/main -type f \( -name '*.dmg' -o -name '*.msi' -o -name '*.deb' -o -name '*.rpm' \) | while read -r f; do
+            cp "$f" "dist/G95NC-Controller-$FILE_VERSION-${{ matrix.label }}.${f##*.}"
+          done
+          if [ -z "$(ls -A dist)" ]; then
+            echo "::error::No installer files found under build/compose/binaries/main"
+            exit 1
+          fi
+          ls -l dist
+
+      # Portable build for distros that can't (easily) install .deb/.rpm, e.g. immutable ones like
+      # Bazzite/Silverblue/SteamOS: the same self-contained app folder the packages are made from.
+      - name: Collect portable Linux archive
+        if: runner.os == 'Linux'
+        run: |
+          args=(createDistributable --console=plain)
+          if [ -n "$APP_VERSION" ]; then
+            args+=("-PappVersion=$APP_VERSION")
+          fi
+          ./gradlew "${args[@]}"
+          cp packaging/linux/install.sh packaging/linux/start-on-login.sh "build/compose/binaries/main/app/G95NC Controller/"
+          tar -C build/compose/binaries/main/app \
+            --transform "s|^G95NC Controller|G95NC-Controller-$FILE_VERSION|" \
+            -czf "dist/G95NC-Controller-$FILE_VERSION-${{ matrix.label }}.tar.gz" "G95NC Controller"
+          tar -tzf "dist/G95NC-Controller-$FILE_VERSION-${{ matrix.label }}.tar.gz" | grep '/lib/libapplauncher.so$' > /dev/null
+          tar -tzf "dist/G95NC-Controller-$FILE_VERSION-${{ matrix.label }}.tar.gz" | grep '/install.sh$' > /dev/null
+          tar -tzf "dist/G95NC-Controller-$FILE_VERSION-${{ matrix.label }}.tar.gz" | grep '/start-on-login.sh$' > /dev/null
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.label }}
+          path: dist/*
+          if-no-files-found: error

@@ -18,6 +18,10 @@ on:
         description: Build Windows (x64) .msi
         type: boolean
         default: false
+      windows-arm64:
+        description: Build Windows (ARM64) .msi
+        type: boolean
+        default: false
       linux-x64:
         description: Build Linux (x64) .deb, .rpm, and portable .tar.gz
         type: boolean
@@ -46,16 +50,20 @@ jobs:
           MACOS_ARM64: ${{ inputs.macos-arm64 }}
           MACOS_X64: ${{ inputs.macos-x64 }}
           WINDOWS_X64: ${{ inputs.windows-x64 }}
+          WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
           LINUX_X64: ${{ inputs.linux-x64 }}
         run: |
           # linux-x64 is pinned to ubuntu-24.04 rather than ubuntu-latest: jpackage takes the
           # .deb/.rpm dependency package names from the build machine, so an older LTS keeps the
           # packages installable on more distros.
+          # windows-arm64 uses Microsoft Build of OpenJDK (pre-installed on windows-11-arm) to
+          # avoid Adoptium's occasional Windows aarch64 release lag.
           all='[
-            {"os":"macos-latest","label":"macos-arm64"},
-            {"os":"macos-15-intel","label":"macos-x64"},
-            {"os":"windows-latest","label":"windows-x64"},
-            {"os":"ubuntu-24.04","label":"linux-x64"}
+            {"os":"macos-latest","label":"macos-arm64","java_distribution":"temurin"},
+            {"os":"macos-15-intel","label":"macos-x64","java_distribution":"temurin"},
+            {"os":"windows-latest","label":"windows-x64","java_distribution":"temurin"},
+            {"os":"windows-11-arm","label":"windows-arm64","java_distribution":"microsoft"},
+            {"os":"ubuntu-24.04","label":"linux-x64","java_distribution":"temurin"}
           ]'
           # Key off inputs.app_version rather than github.event_name: inside a reusable workflow,
           # github.event_name is the caller's triggering event (e.g. "push"), not "workflow_call".
@@ -71,12 +79,14 @@ jobs:
               --arg macos_arm64 "$MACOS_ARM64" \
               --arg macos_x64 "$MACOS_X64" \
               --arg windows_x64 "$WINDOWS_X64" \
+              --arg windows_arm64 "$WINDOWS_ARM64" \
               --arg linux_x64 "$LINUX_X64" \
               '[ $all[] | select(
-                (.label == "macos-arm64" and $macos_arm64 == "true") or
-                (.label == "macos-x64"   and $macos_x64 == "true") or
-                (.label == "windows-x64" and $windows_x64 == "true") or
-                (.label == "linux-x64"   and $linux_x64 == "true")
+                (.label == "macos-arm64"   and $macos_arm64 == "true") or
+                (.label == "macos-x64"     and $macos_x64 == "true") or
+                (.label == "windows-x64"   and $windows_x64 == "true") or
+                (.label == "windows-arm64" and $windows_arm64 == "true") or
+                (.label == "linux-x64"     and $linux_x64 == "true")
               ) ]')
           fi
           if [ "$selected" = "[]" ]; then
@@ -117,7 +127,7 @@ jobs:
 
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: ${{ matrix.java_distribution }}
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6

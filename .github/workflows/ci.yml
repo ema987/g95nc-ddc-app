@@ -15,7 +15,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            java_distribution: temurin
+          - os: macos-latest
+            java_distribution: temurin
+          - os: windows-latest
+            java_distribution: temurin
+          # Microsoft Build of OpenJDK is pre-installed on windows-11-arm and avoids Adoptium's
+          # occasional Windows aarch64 release lag.
+          - os: windows-11-arm
+            java_distribution: microsoft
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -25,7 +35,7 @@ jobs:
 
       - uses: actions/setup-java@v6
         with:
-          distribution: temurin
+          distribution: ${{ matrix.java_distribution }}
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v6

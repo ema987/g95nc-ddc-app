@@ -15,7 +15,7 @@ repositories {
 }
 
 dependencies {
-    implementation(compose.desktop.currentOs)
+    implementation(libs.compose.desktop)
     implementation(libs.compose.material)
     implementation(libs.compose.material.icons)
     implementation(libs.compose.material3)
@@ -37,8 +37,7 @@ dependencies {
     // Test
     testImplementation(kotlin("test"))
     testImplementation(libs.kotlinx.coroutines.test)
-    testImplementation(compose.desktop.uiTestJUnit4)
-    testImplementation(compose.desktop.currentOs)
+    testImplementation(libs.compose.ui.test.junit4)
 }
 
 // Keep in sync with AppInfo.NAME in src/main/kotlin/.../AppInfo.kt - this build script and the
